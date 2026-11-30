@@ -4,7 +4,7 @@ import mysql from 'mysql2/promise';
 
 // Database clients
 const identityDb = new IdentityClient({
-  adapter: createPostgresAdapter('postgresql://postgres:identitypassword@localhost:5432/identity')
+  adapter: createPostgresAdapter('postgresql://postgres:identitypassword@localhost:5432/identity?schema=public')
 });
 
 // Create a separate Prisma client for common_oltp database using raw connection

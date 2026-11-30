@@ -161,7 +161,7 @@ export const ROLES: Record<string, RoleData> = {
 
 // Database clients
 const identityDb = new IdentityClient({
-  adapter: createPostgresAdapter('postgresql://postgres:identitypassword@localhost:5432/identity'),
+  adapter: createPostgresAdapter('postgresql://postgres:identitypassword@localhost:5432/identity?schema=identity'),
 });
 
 async function loadData() {
