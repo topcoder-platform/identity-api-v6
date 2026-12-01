@@ -99,6 +99,29 @@ describe('Activation recovery', () => {
   });
   afterAll(() => prisma.$disconnect());
 
+  it('matches email case-insensitively and allows secondary email only for profile lookup', async () => {
+    const secondary = 'Alias.' + email;
+    await prisma.email.create({
+      data: { user_id: userId, address: secondary, primary_ind: 0 },
+    });
+
+    await expect(
+      service.authenticateForAuth0(email.toUpperCase(), 'SignupFixture123!'),
+    ).rejects.toMatchObject({
+      status: 403,
+      response: { code: 'EMAIL_VERIFICATION_REQUIRED' },
+    });
+    await expect(
+      service.authenticateForAuth0(secondary.toUpperCase(), 'SignupFixture123!'),
+    ).rejects.toMatchObject({ status: 401 });
+    await expect(
+      service.getUserProfileForAuth0(secondary.toLowerCase()),
+    ).resolves.toMatchObject({ id: String(userId), email });
+    await expect(
+      service.getUserProfileForAuth0('Alias_' + email),
+    ).rejects.toMatchObject({ status: 404 });
+  });
+
   it('queues the registration code, preserves it on later login and rejects invalid passwords', async () => {
     const first = await row();
     expect(first.activation_sends).toHaveLength(1);
