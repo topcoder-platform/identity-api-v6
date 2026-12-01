@@ -794,6 +794,25 @@ export class AuthFlowService {
       : `https://www.${domain}/reset-password`;
   }
 
+  private async findUserIdByLoginEmail(
+    address: string,
+    primaryOnly: boolean,
+  ): Promise<number | null> {
+    const primaryFilter = primaryOnly
+      ? Prisma.sql`AND primary_ind = ${Constants.primaryEmailFlag}`
+      : Prisma.empty;
+    const [email] = await this.prismaClient.$queryRaw<
+      { user_id: Prisma.Decimal }[]
+    >`
+      SELECT user_id FROM identity.email
+      WHERE lower(address) = lower(${address})
+        AND user_id IS NOT NULL
+        ${primaryFilter}
+      LIMIT 1
+    `;
+    return email ? email.user_id.toNumber() : null;
+  }
+
   /**
    * Authenticates a user with handle/email and password, mimicking legacy Java logic.
    * Expected to be called by Auth0 Custom Database script.
@@ -835,16 +854,8 @@ export class AuthFlowService {
 
     // 1. Find User Record (without password)
     if (isEmail) {
-      const emailRecord = await this.prismaClient.email.findFirst({
-        where: {
-          address: { equals: handleOrEmail, mode: 'insensitive' },
-          primary_ind: Constants.primaryEmailFlag,
-        }, // Ensure it's the primary email
-        select: { user_id: true },
-      });
-
-      if (emailRecord) {
-        userId = emailRecord.user_id.toNumber();
+      userId = await this.findUserIdByLoginEmail(handleOrEmail, true);
+      if (userId !== null) {
         userRecord = await this.prismaClient.user.findUnique({
           where: { user_id: userId },
           select: {
@@ -1043,14 +1054,8 @@ export class AuthFlowService {
     let userIdNumber: number | null = null;
 
     if (isEmail) {
-      // 1. Find email to get user_id
-      const emailRecord = await this.prismaClient.email.findFirst({
-        where: { address: { equals: handleOrEmail, mode: 'insensitive' } },
-        select: { user_id: true },
-      });
-      if (emailRecord) {
-        userIdNumber = emailRecord.user_id.toNumber();
-        // 2. Find user by user_id
+      userIdNumber = await this.findUserIdByLoginEmail(handleOrEmail, false);
+      if (userIdNumber !== null) {
         user = await this.prismaClient.user.findUnique({
           where: { user_id: userIdNumber },
           select: {
