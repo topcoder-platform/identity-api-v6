@@ -6,7 +6,7 @@
   "deployRoleArn": "arn:aws:iam::811668436784:role/identity-api-v6-dev-deploy",
   "taskRoleArn": null,
   "executionRoleArn": "arn:aws:iam::811668436784:role/ecsTaskExecutionRole",
-  "cluster": "identity-service-serverless",
+  "cluster": "Member",
   "service": "identity-api-v6",
   "taskFamily": "identity-api-v6",
   "circleciOrgId": "947bef5e-1669-415d-b83c-4fc85155b7df",

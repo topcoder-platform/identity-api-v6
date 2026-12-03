@@ -26,9 +26,9 @@ import {
   email as EmailModel,
   security_user as SecurityUserModel,
 } from '@prisma/client';
-import { RoleResponseDto } from 'src/dto/role/role.dto';
+import { RoleResponseDto } from '../../dto/role/role.dto';
 import { ACTIVATION_OTP_EXPIRY_SECONDS } from './user.service';
-import { Decimal } from '@prisma/client/runtime/library';
+import { Decimal } from '@prisma/client/runtime/client';
 import * as jwt from 'jsonwebtoken';
 import { randomUUID as uuidv4 } from 'node:crypto';
 import { ValidationService } from './validation.service';
@@ -747,6 +747,9 @@ describe('AuthFlowService', () => {
     beforeEach(() => {
       prismaOltp.user.findFirst.mockResolvedValue(mockUserRecord); // For handle lookup
       prismaOltp.user.findUnique.mockResolvedValue(mockUserRecord); // For email->userId->user lookup
+      prismaOltp.$queryRaw
+        .mockReset()
+        .mockResolvedValue([{ user_id: mockUserRecord.user_id }]);
       prismaOltp.email.findFirst
         .mockReset()
         .mockResolvedValue(mockPrimaryEmail);
@@ -811,7 +814,7 @@ describe('AuthFlowService', () => {
       ).rejects.toThrow(UnauthorizedException);
     });
     it('should throw UnauthorizedException for user not found (by email)', async () => {
-      prismaOltp.email.findFirst.mockResolvedValueOnce(null); // Email not found
+      prismaOltp.$queryRaw.mockResolvedValueOnce([]);
       await expect(
         service.authenticateForAuth0('unknown@example.com', passwordPlain),
       ).rejects.toThrow(UnauthorizedException);
