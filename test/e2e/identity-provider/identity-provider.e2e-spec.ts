@@ -9,8 +9,8 @@ import request from 'supertest';
 import { IdentityProviderController } from '../../../src/api/identity-provider/identity-provider.controller';
 import { IdentityProviderService } from '../../../src/api/identity-provider/identity-provider.service';
 import { DatabaseHelper } from '../helpers/database.helper';
-import { PrismaClient } from '@prisma/client';
-import { Decimal } from '@prisma/client/runtime/library';
+import { Prisma, PrismaClient } from '@prisma/client';
+import { createPostgresAdapter } from '../../../src/prisma-adapter';
 import { createBaseResponse } from '../../../src/shared/util/responseBuilder';
 
 describe('IdentityProvider E2E Tests', () => {
@@ -38,13 +38,10 @@ describe('IdentityProvider E2E Tests', () => {
 
     // Initialize Prisma client directly for advanced test cases
     prisma = new PrismaClient({
-      datasources: {
-        db: {
-          url:
-            process.env.IDENTITY_DB_URL ||
-            'postgresql://postgres:postgres@localhost:5432/identity_test2',
-        },
-      },
+      adapter: createPostgresAdapter(
+        process.env.IDENTITY_DB_URL ||
+          'postgresql://postgres:postgres@localhost:5432/identity_test2',
+      ),
     });
     await prisma.$connect();
 
@@ -247,7 +244,7 @@ describe('IdentityProvider E2E Tests', () => {
         // Create provider with email identification disabled
         await prisma.sso_login_provider.create({
           data: {
-            sso_login_provider_id: new Decimal(104),
+            sso_login_provider_id: new Prisma.Decimal(104),
             name: 'restricted-sso',
             type: 'SAML',
             identify_email_enabled: false,
@@ -257,7 +254,7 @@ describe('IdentityProvider E2E Tests', () => {
 
         await prisma.user.create({
           data: {
-            user_id: new Decimal(2001),
+            user_id: new Prisma.Decimal(2001),
             handle: 'restricted_user',
             first_name: 'Restricted',
             last_name: 'User',
@@ -268,9 +265,9 @@ describe('IdentityProvider E2E Tests', () => {
 
         await prisma.user_sso_login.create({
           data: {
-            user_id: new Decimal(2001),
+            user_id: new Prisma.Decimal(2001),
             sso_user_id: 'restricted_sso_001',
-            provider_id: new Decimal(104),
+            provider_id: new Prisma.Decimal(104),
             email: 'restricted@example.com',
           },
         });
@@ -295,7 +292,7 @@ describe('IdentityProvider E2E Tests', () => {
         // Create provider with handle identification disabled
         await prisma.sso_login_provider.create({
           data: {
-            sso_login_provider_id: new Decimal(105),
+            sso_login_provider_id: new Prisma.Decimal(105),
             name: 'no-handle-sso',
             type: 'OIDC',
             identify_email_enabled: true,
@@ -305,7 +302,7 @@ describe('IdentityProvider E2E Tests', () => {
 
         await prisma.user.create({
           data: {
-            user_id: new Decimal(2002),
+            user_id: new Prisma.Decimal(2002),
             handle: 'no_handle_user',
             first_name: 'NoHandle',
             last_name: 'User',
@@ -316,9 +313,9 @@ describe('IdentityProvider E2E Tests', () => {
 
         await prisma.user_sso_login.create({
           data: {
-            user_id: new Decimal(2002),
+            user_id: new Prisma.Decimal(2002),
             sso_user_id: 'no_handle_sso_001',
-            provider_id: new Decimal(105),
+            provider_id: new Prisma.Decimal(105),
             email: 'nohandle@example.com',
           },
         });
@@ -343,7 +340,7 @@ describe('IdentityProvider E2E Tests', () => {
         // Create user with both SSO userId and email matches
         await prisma.sso_login_provider.create({
           data: {
-            sso_login_provider_id: new Decimal(106),
+            sso_login_provider_id: new Prisma.Decimal(106),
             name: 'priority-provider-1',
             type: 'OIDC',
             identify_email_enabled: true,
@@ -353,7 +350,7 @@ describe('IdentityProvider E2E Tests', () => {
 
         await prisma.sso_login_provider.create({
           data: {
-            sso_login_provider_id: new Decimal(107),
+            sso_login_provider_id: new Prisma.Decimal(107),
             name: 'priority-provider-2',
             type: 'SAML',
             identify_email_enabled: true,
@@ -363,7 +360,7 @@ describe('IdentityProvider E2E Tests', () => {
 
         await prisma.user.create({
           data: {
-            user_id: new Decimal(2003),
+            user_id: new Prisma.Decimal(2003),
             handle: 'priority_user',
             first_name: 'Priority',
             last_name: 'User',
@@ -375,9 +372,9 @@ describe('IdentityProvider E2E Tests', () => {
         // Create SSO login with matching userId
         await prisma.user_sso_login.create({
           data: {
-            user_id: new Decimal(2003),
+            user_id: new Prisma.Decimal(2003),
             sso_user_id: 'priority_test',
-            provider_id: new Decimal(106),
+            provider_id: new Prisma.Decimal(106),
             email: 'other@example.com',
           },
         });
@@ -385,7 +382,7 @@ describe('IdentityProvider E2E Tests', () => {
         // Create another user with email that matches the handle parameter
         await prisma.user.create({
           data: {
-            user_id: new Decimal(2004),
+            user_id: new Prisma.Decimal(2004),
             handle: 'another_user',
             first_name: 'Another',
             last_name: 'User',
@@ -396,9 +393,9 @@ describe('IdentityProvider E2E Tests', () => {
 
         await prisma.user_sso_login.create({
           data: {
-            user_id: new Decimal(2004),
+            user_id: new Prisma.Decimal(2004),
             sso_user_id: 'another_sso',
-            provider_id: new Decimal(107),
+            provider_id: new Prisma.Decimal(107),
             email: 'priority_test',
           },
         });
@@ -423,9 +420,9 @@ describe('IdentityProvider E2E Tests', () => {
         // Add SSO login for mixed user with a social-like userId
         await prisma.user_sso_login.create({
           data: {
-            user_id: new Decimal(1003),
+            user_id: new Prisma.Decimal(1003),
             sso_user_id: 'mixed_social_003',
-            provider_id: new Decimal(101),
+            provider_id: new Prisma.Decimal(101),
             email: 'mixed_sso@example.com',
           },
         });
@@ -519,7 +516,7 @@ describe('IdentityProvider E2E Tests', () => {
         // Create provider with null name
         await prisma.sso_login_provider.create({
           data: {
-            sso_login_provider_id: new Decimal(108),
+            sso_login_provider_id: new Prisma.Decimal(108),
             name: null,
             type: 'OIDC',
             identify_email_enabled: true,
@@ -529,7 +526,7 @@ describe('IdentityProvider E2E Tests', () => {
 
         await prisma.user.create({
           data: {
-            user_id: new Decimal(2005),
+            user_id: new Prisma.Decimal(2005),
             handle: 'null_provider_user',
             first_name: 'Null',
             last_name: 'Provider',
@@ -540,9 +537,9 @@ describe('IdentityProvider E2E Tests', () => {
 
         await prisma.user_sso_login.create({
           data: {
-            user_id: new Decimal(2005),
+            user_id: new Prisma.Decimal(2005),
             sso_user_id: 'null_provider_sso',
-            provider_id: new Decimal(108),
+            provider_id: new Prisma.Decimal(108),
             email: 'null@example.com',
           },
         });
@@ -564,7 +561,7 @@ describe('IdentityProvider E2E Tests', () => {
         // Create user with multiple SSO logins
         await prisma.sso_login_provider.create({
           data: {
-            sso_login_provider_id: new Decimal(109),
+            sso_login_provider_id: new Prisma.Decimal(109),
             name: 'multi-sso-1',
             type: 'OIDC',
           },
@@ -572,7 +569,7 @@ describe('IdentityProvider E2E Tests', () => {
 
         await prisma.sso_login_provider.create({
           data: {
-            sso_login_provider_id: new Decimal(110),
+            sso_login_provider_id: new Prisma.Decimal(110),
             name: 'multi-sso-2',
             type: 'SAML',
           },
@@ -580,7 +577,7 @@ describe('IdentityProvider E2E Tests', () => {
 
         await prisma.user.create({
           data: {
-            user_id: new Decimal(2006),
+            user_id: new Prisma.Decimal(2006),
             handle: 'multi_sso_user',
             first_name: 'Multi',
             last_name: 'SSO',
@@ -591,17 +588,17 @@ describe('IdentityProvider E2E Tests', () => {
 
         await prisma.user_sso_login.create({
           data: {
-            user_id: new Decimal(2006),
+            user_id: new Prisma.Decimal(2006),
             sso_user_id: 'multi_sso_id_1',
-            provider_id: new Decimal(109),
+            provider_id: new Prisma.Decimal(109),
           },
         });
 
         await prisma.user_sso_login.create({
           data: {
-            user_id: new Decimal(2006),
+            user_id: new Prisma.Decimal(2006),
             sso_user_id: 'multi_sso_id_2',
-            provider_id: new Decimal(110),
+            provider_id: new Prisma.Decimal(110),
           },
         });
 
@@ -619,21 +616,21 @@ describe('IdentityProvider E2E Tests', () => {
         // Create user with multiple social logins
         await prisma.social_login_provider.create({
           data: {
-            social_login_provider_id: new Decimal(204),
+            social_login_provider_id: new Prisma.Decimal(204),
             name: 'twitter',
           },
         });
 
         await prisma.social_login_provider.create({
           data: {
-            social_login_provider_id: new Decimal(205),
+            social_login_provider_id: new Prisma.Decimal(205),
             name: 'linkedin',
           },
         });
 
         await prisma.user.create({
           data: {
-            user_id: new Decimal(2007),
+            user_id: new Prisma.Decimal(2007),
             handle: 'multi_social_user',
             first_name: 'Multi',
             last_name: 'Social',
@@ -644,8 +641,8 @@ describe('IdentityProvider E2E Tests', () => {
 
         await prisma.user_social_login.create({
           data: {
-            user_id: new Decimal(2007),
-            social_login_provider_id: new Decimal(204),
+            user_id: new Prisma.Decimal(2007),
+            social_login_provider_id: new Prisma.Decimal(204),
             social_user_name: 'multi_social_name',
             social_email: 'multi@twitter.com',
           },
@@ -653,8 +650,8 @@ describe('IdentityProvider E2E Tests', () => {
 
         await prisma.user_social_login.create({
           data: {
-            user_id: new Decimal(2007),
-            social_login_provider_id: new Decimal(205),
+            user_id: new Prisma.Decimal(2007),
+            social_login_provider_id: new Prisma.Decimal(205),
             social_user_name: 'multi_social_name',
             social_email: 'multi@linkedin.com',
           },
