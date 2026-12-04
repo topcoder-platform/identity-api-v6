@@ -15,5 +15,8 @@
   "branch": "develop",
   "images": {
     "identity-api-v6": "identity-api-v6"
+  },
+  "imageUsers": {
+    "identity-api-v6": "app"
   }
 }
