@@ -46,13 +46,13 @@ describe('shared JWT strategy', () => {
   }
 
   it('accepts browser RS256 tokens using the browser audience', async () => {
-    const token = jwt.sign({ sub: 'user', userId: '42', roles: ['User'] }, privateKey, { algorithm: 'RS256', keyid: 'test-key', issuer: browserIssuer, audience: 'browser-client', expiresIn: 300 });
+    const token = jwt.sign({ sub: 'user', userId: '42', emailVerified: true, roles: ['User'] }, privateKey, { algorithm: 'RS256', keyid: 'test-key', issuer: browserIssuer, audience: 'browser-client', expiresIn: 300 });
     await expect(validate(token)).resolves.toMatchObject({ userId: '42', isMachine: false });
   });
 
-  it('accepts audience-free legacy HS256 human tokens', async () => {
-    const token = jwt.sign({ userId: '42' }, secret, { issuer: legacyIssuer, expiresIn: 300 });
-    await expect(validate(token)).resolves.toMatchObject({ userId: '42', isMachine: false });
+  it('rejects HS256 human tokens without an explicit legacy policy', async () => {
+    const token = jwt.sign({ userId: '42', emailVerified: true }, secret, { issuer: legacyIssuer, expiresIn: 300 });
+    await expect(validate(token)).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
   it('never replaces a machine token scope with cached scopes', async () => {

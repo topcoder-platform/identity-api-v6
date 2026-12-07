@@ -27,6 +27,7 @@ export class AccessTokenSigner implements OnModuleInit {
   private readonly keyArn?: string;
   private readonly verificationKeyArns: string[];
   private readonly audience?: string;
+  private readonly rsaIssuer?: string;
   private readonly ttl: number;
   private keys: PublicKey[] = [];
   private ready = false;
@@ -40,6 +41,11 @@ export class AccessTokenSigner implements OnModuleInit {
     this.mode = config.get<string>('ACCESS_TOKEN_SIGNING_ALGORITHM') || 'HS256';
     this.keyArn = config.get<string>('ACCESS_TOKEN_KMS_KEY_ARN');
     this.audience = config.get<string>('ACCESS_TOKEN_AUDIENCE');
+    this.rsaIssuer = config.get<string>('ACCESS_TOKEN_ISSUER');
+    if (this.rsaIssuer !== undefined && new URL(this.rsaIssuer).origin !== this.rsaIssuer)
+      throw new Error('Access-token issuer must be a canonical HTTPS origin');
+    if (this.rsaIssuer !== undefined && !this.rsaIssuer.startsWith('https://'))
+      throw new Error('Access-token issuer must use HTTPS');
     this.ttl = Number(config.get<string>('ACCESS_TOKEN_TTL_SECONDS') || '900');
     this.verificationKeyArns = [
       ...new Set([
@@ -68,11 +74,17 @@ export class AccessTokenSigner implements OnModuleInit {
       this.mode === 'RS256' &&
       (!this.keyArn ||
         !this.audience?.trim() ||
-        !this.common.getCommon().authDomain)
+        !(this.rsaIssuer || this.common.getCommon().authDomain))
     )
       throw new Error(
         'RS256 requires a KMS key, API audience and issuer domain',
       );
+  }
+
+  /** Uses the dedicated RSA issuer only when signing has been switched. */
+  getIssuer(): string {
+    if (this.mode === 'RS256' && this.rsaIssuer) return this.rsaIssuer;
+    return CommonUtils.createIssuerFor(this.common.getCommon().authDomain);
   }
 
   /** Loads only public keys before the service accepts requests. */
@@ -142,7 +154,7 @@ export class AccessTokenSigner implements OnModuleInit {
     const payload = {
       ...claims,
       sub: `topcoder|${id}`,
-      iss: CommonUtils.createIssuerFor(this.common.getCommon().authDomain),
+      iss: this.getIssuer(),
       aud: this.audience,
       iat: now,
       exp: now + this.ttl,
