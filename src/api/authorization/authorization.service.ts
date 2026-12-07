@@ -533,9 +533,7 @@ export class AuthorizationService {
   private isIssuerSameDomain(token: string): boolean {
     const decoded = CommonUtils.parseJWTClaims(token);
     // check iss field and domain
-    const issValue = CommonUtils.createIssuerFor(
-      this.config.getCommon().authDomain,
-    );
+    const issValue = this.accessTokenSigner.getIssuer();
     return decoded['iss']?.toLowerCase() === issValue.toLowerCase();
   }
 

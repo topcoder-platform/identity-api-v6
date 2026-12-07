@@ -30,7 +30,7 @@ commands:
           suite_sha=a7dc05aae8262821e4314f8ff628508a5b9d882d
           case "${CIRCLE_BRANCH:-}" in
             dev|develop|feat/dev-identity-rs256)
-              suite_ref=0a133f37567d02182e3264cc7d85612112657089
+              suite_ref=49de6948d4cd0a666acb1a78c6dce16872ffef44
               suite_sha=$suite_ref
               ;;
           esac

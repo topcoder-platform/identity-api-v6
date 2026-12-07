@@ -25,7 +25,8 @@
       "/config/identity-api-v6/appvar/ACCESS_TOKEN_KMS_KEY_ARN",
       "/config/identity-api-v6/appvar/ACCESS_TOKEN_AUDIENCE",
       "/config/identity-api-v6/appvar/ACCESS_TOKEN_TTL_SECONDS",
-      "/config/identity-api-v6/appvar/ACCESS_TOKEN_SIGNING_ALGORITHM"
+      "/config/identity-api-v6/appvar/ACCESS_TOKEN_SIGNING_ALGORITHM",
+      "/config/identity-api-v6/appvar/ACCESS_TOKEN_ISSUER"
     ]
   }
 }

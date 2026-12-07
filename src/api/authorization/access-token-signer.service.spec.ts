@@ -34,6 +34,7 @@ const settings = {
   ACCESS_TOKEN_SIGNING_ALGORITHM: 'RS256',
   ACCESS_TOKEN_KMS_KEY_ARN: keyArn,
   ACCESS_TOKEN_AUDIENCE: 'https://api.example.com/v6',
+  ACCESS_TOKEN_ISSUER: 'https://rsa.example.test',
   ACCESS_TOKEN_TTL_SECONDS: '900',
 };
 function setup(values: Record<string, string> = settings) {
@@ -109,7 +110,7 @@ describe('isolated access-token signing', () => {
       createPublicKey({ key, format: 'jwk' }),
       {
         algorithms: ['RS256'],
-        issuer: 'https://api.example.com',
+        issuer: 'https://rsa.example.test',
         audience: settings.ACCESS_TOKEN_AUDIENCE,
       },
     ) as jwt.JwtPayload;
@@ -149,6 +150,8 @@ describe('isolated access-token signing', () => {
       { ACCESS_TOKEN_KMS_KEY_ARN: '' },
       { ACCESS_TOKEN_KMS_KEY_ARN: 'alias/current' },
       { ACCESS_TOKEN_AUDIENCE: '' },
+      { ACCESS_TOKEN_ISSUER: 'http://rsa.example.test' },
+      { ACCESS_TOKEN_ISSUER: 'https://rsa.example.test/?other' },
       { ACCESS_TOKEN_TTL_SECONDS: '86401' },
       { ACCESS_TOKEN_SIGNING_ALGORITHM: 'none' },
     ]) {
@@ -163,6 +166,7 @@ describe('isolated access-token signing', () => {
     });
     await signer.onModuleInit();
     expect(signer.getJwks().keys).toHaveLength(1);
+    expect(signer.getIssuer()).toBe('https://api.example.com');
     const token = await signer.sign({
       userId: '42',
       iss: 'https://api.example.com',
