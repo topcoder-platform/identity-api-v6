@@ -6,12 +6,11 @@ generator client {
 generator externalClient {
   provider = "prisma-client-js"
   output   = "../packages/identity-prisma-client"
-  binaryTargets = ["native", "debian-openssl-3.0.x"]
 }
 
 datasource db {
   provider = "postgresql"
-  url      = env("IDENTITY_DB_URL")
+
   schemas  = ["identity"]
 }
 
@@ -265,8 +264,13 @@ model user_otp_email {
   expire_at  DateTime @db.Timestamp(6)
   resend     Boolean  @default(false)
   fail_count Int      @default(0) @db.SmallInt
+  activation_sends    DateTime[] @default([]) @db.Timestamp(3)
+  activation_failures DateTime[] @default([]) @db.Timestamp(3)
+  delivery_due_at     DateTime?  @db.Timestamp(3)
+  delivery_recipient  String?    @db.VarChar(100)
   user       user     @relation(fields: [user_id], references: [user_id], onDelete: NoAction, onUpdate: NoAction)
 
+  @@index([delivery_due_at], map: "activation_delivery_due_idx")
   @@unique([user_id, mode])
   
   @@schema("identity")

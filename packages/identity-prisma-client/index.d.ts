@@ -3,7 +3,7 @@
  * Client
 **/
 
-import * as runtime from './runtime/library.js';
+import * as runtime from './runtime/client.js';
 import $Types = runtime.Types // general types
 import $Public = runtime.Types.Public
 import $Utils = runtime.Types.Utils
@@ -160,13 +160,15 @@ export type RoleAssignment = $Result.DefaultSelection<Prisma.$RoleAssignmentPayl
  * Type-safe database client for TypeScript & Node.js
  * @example
  * ```
- * const prisma = new PrismaClient()
+ * const prisma = new PrismaClient({
+ *   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL })
+ * })
  * // Fetch zero or more Achievement_type_lus
  * const achievement_type_lus = await prisma.achievement_type_lu.findMany()
  * ```
  *
  *
- * Read more in our [docs](https://www.prisma.io/docs/reference/tools-and-interfaces/prisma-client).
+ * Read more in our [docs](https://pris.ly/d/client).
  */
 export class PrismaClient<
   ClientOptions extends Prisma.PrismaClientOptions = Prisma.PrismaClientOptions,
@@ -181,16 +183,18 @@ export class PrismaClient<
    * Type-safe database client for TypeScript & Node.js
    * @example
    * ```
-   * const prisma = new PrismaClient()
+   * const prisma = new PrismaClient({
+   *   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL })
+   * })
    * // Fetch zero or more Achievement_type_lus
    * const achievement_type_lus = await prisma.achievement_type_lu.findMany()
    * ```
    *
    *
-   * Read more in our [docs](https://www.prisma.io/docs/reference/tools-and-interfaces/prisma-client).
+   * Read more in our [docs](https://pris.ly/d/client).
    */
 
-  constructor(optionsArg ?: Prisma.Subset<ClientOptions, Prisma.PrismaClientOptions>);
+  constructor(optionsArg ?: Prisma.PrismaClientConstructorArgs<ClientOptions>);
   $on<V extends U>(eventType: V, callback: (event: V extends 'query' ? Prisma.QueryEvent : Prisma.LogEvent) => void): PrismaClient;
 
   /**
@@ -210,7 +214,7 @@ export class PrismaClient<
    * const result = await prisma.$executeRaw`UPDATE User SET cool = ${true} WHERE email = ${'user@email.com'};`
    * ```
    *
-   * Read more in our [docs](https://www.prisma.io/docs/reference/tools-and-interfaces/prisma-client/raw-database-access).
+   * Read more in our [docs](https://pris.ly/d/raw-queries).
    */
   $executeRaw<T = unknown>(query: TemplateStringsArray | Prisma.Sql, ...values: any[]): Prisma.PrismaPromise<number>;
 
@@ -222,7 +226,7 @@ export class PrismaClient<
    * const result = await prisma.$executeRawUnsafe('UPDATE User SET cool = $1 WHERE email = $2 ;', true, 'user@email.com')
    * ```
    *
-   * Read more in our [docs](https://www.prisma.io/docs/reference/tools-and-interfaces/prisma-client/raw-database-access).
+   * Read more in our [docs](https://pris.ly/d/raw-queries).
    */
   $executeRawUnsafe<T = unknown>(query: string, ...values: any[]): Prisma.PrismaPromise<number>;
 
@@ -233,7 +237,7 @@ export class PrismaClient<
    * const result = await prisma.$queryRaw`SELECT * FROM User WHERE id = ${1} OR email = ${'user@email.com'};`
    * ```
    *
-   * Read more in our [docs](https://www.prisma.io/docs/reference/tools-and-interfaces/prisma-client/raw-database-access).
+   * Read more in our [docs](https://pris.ly/d/raw-queries).
    */
   $queryRaw<T = unknown>(query: TemplateStringsArray | Prisma.Sql, ...values: any[]): Prisma.PrismaPromise<T>;
 
@@ -245,7 +249,7 @@ export class PrismaClient<
    * const result = await prisma.$queryRawUnsafe('SELECT * FROM User WHERE id = $1 OR email = $2;', 1, 'user@email.com')
    * ```
    *
-   * Read more in our [docs](https://www.prisma.io/docs/reference/tools-and-interfaces/prisma-client/raw-database-access).
+   * Read more in our [docs](https://pris.ly/d/raw-queries).
    */
   $queryRawUnsafe<T = unknown>(query: string, ...values: any[]): Prisma.PrismaPromise<T>;
 
@@ -261,12 +265,11 @@ export class PrismaClient<
    * ])
    * ```
    * 
-   * Read more in our [docs](https://www.prisma.io/docs/concepts/components/prisma-client/transactions).
+   * Read more in our [docs](https://www.prisma.io/docs/orm/prisma-client/queries/transactions).
    */
-  $transaction<P extends Prisma.PrismaPromise<any>[]>(arg: [...P], options?: { isolationLevel?: Prisma.TransactionIsolationLevel }): $Utils.JsPromise<runtime.Types.Utils.UnwrapTuple<P>>
+  $transaction<P extends Prisma.PrismaPromise<any>[]>(arg: [...P], options?: { maxWait?: number, timeout?: number, isolationLevel?: Prisma.TransactionIsolationLevel }): $Utils.JsPromise<runtime.Types.Utils.UnwrapTuple<P>>
 
   $transaction<R>(fn: (prisma: Omit<PrismaClient, runtime.ITXClientDenyList>) => $Utils.JsPromise<R>, options?: { maxWait?: number, timeout?: number, isolationLevel?: Prisma.TransactionIsolationLevel }): $Utils.JsPromise<R>
-
 
   $extends: $Extensions.ExtendsHook<"extends", Prisma.TypeMapCb<ClientOptions>, ExtArgs, $Utils.Call<Prisma.TypeMapCb<ClientOptions>, {
     extArgs: ExtArgs
@@ -591,14 +594,6 @@ export namespace Prisma {
   export type DecimalJsLike = runtime.DecimalJsLike
 
   /**
-   * Metrics
-   */
-  export type Metrics = runtime.Metrics
-  export type Metric<T> = runtime.Metric<T>
-  export type MetricHistogram = runtime.MetricHistogram
-  export type MetricHistogramBucket = runtime.MetricHistogramBucket
-
-  /**
   * Extensions
   */
   export import Extension = $Extensions.UserArgs
@@ -609,11 +604,12 @@ export namespace Prisma {
   export import Exact = $Public.Exact
 
   /**
-   * Prisma Client JS version: 6.19.3
-   * Query Engine version: c2990dca591cba766e3b7ef5d9e8a84796e47ab7
+   * Prisma Client JS version: 7.10.1
+   * Query Engine version: d1b3f377ca835d73fd50954a5e22128b9ebdd6b8
    */
   export type PrismaVersion = {
     client: string
+    engine: string
   }
 
   export const prismaVersion: PrismaVersion
@@ -744,6 +740,19 @@ export namespace Prisma {
   };
 
   /**
+   * Resolved type of the argument passed to the `PrismaClient` constructor.
+   *
+   * When called without a narrower options type (the common case), this resolves
+   * to `PrismaClientOptions` directly, which produces a clear TypeScript error
+   * message (`not assignable to parameter of type 'PrismaClientOptions'`) when
+   * the argument is missing or incomplete. When the user supplies a narrower
+   * options type (e.g. via a literal), it falls back to `Subset` to keep
+   * filtering out unknown properties.
+   */
+  export type PrismaClientConstructorArgs<Options extends PrismaClientOptions> =
+    [PrismaClientOptions] extends [Options] ? PrismaClientOptions : Subset<Options, PrismaClientOptions>;
+
+  /**
    * SelectSubset
    * @desc From `T` pick properties that exist in `U`. Simple version of Intersection.
    * Additionally, it validates, if both select and include are present. If the case, it errors.
@@ -775,7 +784,7 @@ export namespace Prisma {
   type XOR<T, U> =
     T extends object ?
     U extends object ?
-      (Without<T, U> & U) | (Without<U, T> & T)
+      ((Without<T, U> & U) | (Without<U, T> & T)) & object
     : U : T
 
 
@@ -1025,9 +1034,6 @@ export namespace Prisma {
   export type ModelName = (typeof ModelName)[keyof typeof ModelName]
 
 
-  export type Datasources = {
-    db?: Datasource
-  }
 
   interface TypeMapCb<ClientOptions = {}> extends $Utils.Fn<{extArgs: $Extensions.InternalArgs }, $Utils.Record<string, any>> {
     returns: Prisma.TypeMap<this['params']['extArgs'], ClientOptions extends { omit: infer OmitOptions } ? OmitOptions : {}>
@@ -3143,14 +3149,6 @@ export namespace Prisma {
   export type ErrorFormat = 'pretty' | 'colorless' | 'minimal'
   export interface PrismaClientOptions {
     /**
-     * Overwrites the datasource url from your schema.prisma file
-     */
-    datasources?: Datasources
-    /**
-     * Overwrites the datasource url from your schema.prisma file
-     */
-    datasourceUrl?: string
-    /**
      * @default "colorless"
      */
     errorFormat?: ErrorFormat
@@ -3176,7 +3174,7 @@ export namespace Prisma {
      *  { emit: 'stdout', level: 'error' }
      * 
      * ```
-     * Read more in our [docs](https://www.prisma.io/docs/reference/tools-and-interfaces/prisma-client/logging#the-log-option).
+     * Read more in our [docs](https://pris.ly/d/logging).
      */
     log?: (LogLevel | LogDefinition)[]
     /**
@@ -3190,9 +3188,28 @@ export namespace Prisma {
       isolationLevel?: Prisma.TransactionIsolationLevel
     }
     /**
-     * Instance of a Driver Adapter, e.g., like one provided by `@prisma/adapter-planetscale`
+     * A driver adapter that PrismaClient uses to connect to your database, such as the ones provided by `@prisma/adapter-pg`, `@prisma/adapter-libsql`, `@prisma/adapter-planetscale`, etc.
+     * 
+     * A driver adapter is **required** unless you connect to your database through Prisma Accelerate (in which case use `accelerateUrl` instead).
+     * 
+     * Learn more: https://pris.ly/d/driver-adapters
+     * 
+     * @example
+     * ```ts
+     * import { PrismaPg } from '@prisma/adapter-pg'
+     * import { PrismaClient } from './generated/prisma/client'
+     * 
+     * const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL })
+     * const prisma = new PrismaClient({ adapter })
+     * ```
      */
-    adapter?: runtime.SqlDriverAdapterFactory | null
+    adapter?: runtime.SqlDriverAdapterFactory
+    /**
+     * The Prisma Accelerate connection URL. Use this option to connect to your database through Prisma Accelerate instead of using a driver adapter to connect directly.
+     * 
+     * Learn more: https://pris.ly/d/accelerate
+     */
+    accelerateUrl?: string
     /**
      * Global configuration for omitting model fields by default.
      * 
@@ -3208,6 +3225,22 @@ export namespace Prisma {
      * ```
      */
     omit?: Prisma.GlobalOmitConfig
+    /**
+     * SQL commenter plugins that add metadata to SQL queries as comments.
+     * Comments follow the sqlcommenter format: https://google.github.io/sqlcommenter/
+     * 
+     * @example
+     * ```
+     * const prisma = new PrismaClient({
+     *   adapter,
+     *   comments: [
+     *     traceContext(),
+     *     queryInsights(),
+     *   ],
+     * })
+     * ```
+     */
+    comments?: runtime.SqlCommenterPlugin[]
   }
   export type GlobalOmitConfig = {
     achievement_type_lu?: achievement_type_luOmit
@@ -4614,6 +4647,11 @@ export namespace Prisma {
      * Skip the first `n` achievement_type_lus.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of achievement_type_lus.
+     */
     distinct?: Achievement_type_luScalarFieldEnum | Achievement_type_luScalarFieldEnum[]
   }
 
@@ -5777,6 +5815,11 @@ export namespace Prisma {
      * Skip the first `n` countries.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of countries.
+     */
     distinct?: CountryScalarFieldEnum | CountryScalarFieldEnum[]
   }
 
@@ -6871,6 +6914,11 @@ export namespace Prisma {
      * Skip the first `n` dice_connections.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of dice_connections.
+     */
     distinct?: Dice_connectionScalarFieldEnum | Dice_connectionScalarFieldEnum[]
   }
 
@@ -8040,6 +8088,11 @@ export namespace Prisma {
      * Skip the first `n` emails.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of emails.
+     */
     distinct?: EmailScalarFieldEnum | EmailScalarFieldEnum[]
   }
 
@@ -9200,6 +9253,11 @@ export namespace Prisma {
      * Skip the first `n` email_status_lus.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of email_status_lus.
+     */
     distinct?: Email_status_luScalarFieldEnum | Email_status_luScalarFieldEnum[]
   }
 
@@ -10315,6 +10373,11 @@ export namespace Prisma {
      * Skip the first `n` email_type_lus.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of email_type_lus.
+     */
     distinct?: Email_type_luScalarFieldEnum | Email_type_luScalarFieldEnum[]
   }
 
@@ -11383,6 +11446,11 @@ export namespace Prisma {
      * Skip the first `n` id_sequences.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of id_sequences.
+     */
     distinct?: Id_sequencesScalarFieldEnum | Id_sequencesScalarFieldEnum[]
   }
 
@@ -12373,6 +12441,11 @@ export namespace Prisma {
      * Skip the first `n` invalid_handles.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of invalid_handles.
+     */
     distinct?: Invalid_handlesScalarFieldEnum | Invalid_handlesScalarFieldEnum[]
   }
 
@@ -13389,6 +13462,11 @@ export namespace Prisma {
      * Skip the first `n` locked_handles.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of locked_handles.
+     */
     distinct?: Locked_handlesScalarFieldEnum | Locked_handlesScalarFieldEnum[]
   }
 
@@ -14444,6 +14522,11 @@ export namespace Prisma {
      * Skip the first `n` security_groups.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of security_groups.
+     */
     distinct?: Security_groupsScalarFieldEnum | Security_groupsScalarFieldEnum[]
   }
 
@@ -15509,6 +15592,11 @@ export namespace Prisma {
      * Skip the first `n` security_status_lus.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of security_status_lus.
+     */
     distinct?: Security_status_luScalarFieldEnum | Security_status_luScalarFieldEnum[]
   }
 
@@ -16617,6 +16705,11 @@ export namespace Prisma {
      * Skip the first `n` security_users.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of security_users.
+     */
     distinct?: Security_userScalarFieldEnum | Security_userScalarFieldEnum[]
   }
 
@@ -17682,6 +17775,11 @@ export namespace Prisma {
      * Skip the first `n` social_login_providers.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of social_login_providers.
+     */
     distinct?: Social_login_providerScalarFieldEnum | Social_login_providerScalarFieldEnum[]
   }
 
@@ -18786,6 +18884,11 @@ export namespace Prisma {
      * Skip the first `n` sso_login_providers.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of sso_login_providers.
+     */
     distinct?: Sso_login_providerScalarFieldEnum | Sso_login_providerScalarFieldEnum[]
   }
 
@@ -20121,6 +20224,11 @@ export namespace Prisma {
      * Skip the first `n` users.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of users.
+     */
     distinct?: UserScalarFieldEnum | UserScalarFieldEnum[]
   }
 
@@ -21462,6 +21570,11 @@ export namespace Prisma {
      * Skip the first `n` user_2fas.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of user_2fas.
+     */
     distinct?: User_2faScalarFieldEnum | User_2faScalarFieldEnum[]
   }
 
@@ -22566,6 +22679,11 @@ export namespace Prisma {
      * Skip the first `n` user_achievements.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of user_achievements.
+     */
     distinct?: User_achievementScalarFieldEnum | User_achievementScalarFieldEnum[]
   }
 
@@ -23703,6 +23821,11 @@ export namespace Prisma {
      * Skip the first `n` user_group_xrefs.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of user_group_xrefs.
+     */
     distinct?: User_group_xrefScalarFieldEnum | User_group_xrefScalarFieldEnum[]
   }
 
@@ -24012,6 +24135,8 @@ export namespace Prisma {
     expire_at: Date | null
     resend: boolean | null
     fail_count: number | null
+    delivery_due_at: Date | null
+    delivery_recipient: string | null
   }
 
   export type User_otp_emailMaxAggregateOutputType = {
@@ -24022,6 +24147,8 @@ export namespace Prisma {
     expire_at: Date | null
     resend: boolean | null
     fail_count: number | null
+    delivery_due_at: Date | null
+    delivery_recipient: string | null
   }
 
   export type User_otp_emailCountAggregateOutputType = {
@@ -24032,6 +24159,10 @@ export namespace Prisma {
     expire_at: number
     resend: number
     fail_count: number
+    activation_sends: number
+    activation_failures: number
+    delivery_due_at: number
+    delivery_recipient: number
     _all: number
   }
 
@@ -24058,6 +24189,8 @@ export namespace Prisma {
     expire_at?: true
     resend?: true
     fail_count?: true
+    delivery_due_at?: true
+    delivery_recipient?: true
   }
 
   export type User_otp_emailMaxAggregateInputType = {
@@ -24068,6 +24201,8 @@ export namespace Prisma {
     expire_at?: true
     resend?: true
     fail_count?: true
+    delivery_due_at?: true
+    delivery_recipient?: true
   }
 
   export type User_otp_emailCountAggregateInputType = {
@@ -24078,6 +24213,10 @@ export namespace Prisma {
     expire_at?: true
     resend?: true
     fail_count?: true
+    activation_sends?: true
+    activation_failures?: true
+    delivery_due_at?: true
+    delivery_recipient?: true
     _all?: true
   }
 
@@ -24175,6 +24314,10 @@ export namespace Prisma {
     expire_at: Date
     resend: boolean
     fail_count: number
+    activation_sends: Date[]
+    activation_failures: Date[]
+    delivery_due_at: Date | null
+    delivery_recipient: string | null
     _count: User_otp_emailCountAggregateOutputType | null
     _avg: User_otp_emailAvgAggregateOutputType | null
     _sum: User_otp_emailSumAggregateOutputType | null
@@ -24204,6 +24347,10 @@ export namespace Prisma {
     expire_at?: boolean
     resend?: boolean
     fail_count?: boolean
+    activation_sends?: boolean
+    activation_failures?: boolean
+    delivery_due_at?: boolean
+    delivery_recipient?: boolean
     user?: boolean | userDefaultArgs<ExtArgs>
   }, ExtArgs["result"]["user_otp_email"]>
 
@@ -24215,6 +24362,10 @@ export namespace Prisma {
     expire_at?: boolean
     resend?: boolean
     fail_count?: boolean
+    activation_sends?: boolean
+    activation_failures?: boolean
+    delivery_due_at?: boolean
+    delivery_recipient?: boolean
     user?: boolean | userDefaultArgs<ExtArgs>
   }, ExtArgs["result"]["user_otp_email"]>
 
@@ -24226,6 +24377,10 @@ export namespace Prisma {
     expire_at?: boolean
     resend?: boolean
     fail_count?: boolean
+    activation_sends?: boolean
+    activation_failures?: boolean
+    delivery_due_at?: boolean
+    delivery_recipient?: boolean
     user?: boolean | userDefaultArgs<ExtArgs>
   }, ExtArgs["result"]["user_otp_email"]>
 
@@ -24237,9 +24392,13 @@ export namespace Prisma {
     expire_at?: boolean
     resend?: boolean
     fail_count?: boolean
+    activation_sends?: boolean
+    activation_failures?: boolean
+    delivery_due_at?: boolean
+    delivery_recipient?: boolean
   }
 
-  export type user_otp_emailOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"id" | "user_id" | "mode" | "otp" | "expire_at" | "resend" | "fail_count", ExtArgs["result"]["user_otp_email"]>
+  export type user_otp_emailOmit<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetOmit<"id" | "user_id" | "mode" | "otp" | "expire_at" | "resend" | "fail_count" | "activation_sends" | "activation_failures" | "delivery_due_at" | "delivery_recipient", ExtArgs["result"]["user_otp_email"]>
   export type user_otp_emailInclude<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
     user?: boolean | userDefaultArgs<ExtArgs>
   }
@@ -24263,6 +24422,10 @@ export namespace Prisma {
       expire_at: Date
       resend: boolean
       fail_count: number
+      activation_sends: Date[]
+      activation_failures: Date[]
+      delivery_due_at: Date | null
+      delivery_recipient: string | null
     }, ExtArgs["result"]["user_otp_email"]>
     composites: {}
   }
@@ -24694,6 +24857,10 @@ export namespace Prisma {
     readonly expire_at: FieldRef<"user_otp_email", 'DateTime'>
     readonly resend: FieldRef<"user_otp_email", 'Boolean'>
     readonly fail_count: FieldRef<"user_otp_email", 'Int'>
+    readonly activation_sends: FieldRef<"user_otp_email", 'DateTime[]'>
+    readonly activation_failures: FieldRef<"user_otp_email", 'DateTime[]'>
+    readonly delivery_due_at: FieldRef<"user_otp_email", 'DateTime'>
+    readonly delivery_recipient: FieldRef<"user_otp_email", 'String'>
   }
     
 
@@ -24890,6 +25057,11 @@ export namespace Prisma {
      * Skip the first `n` user_otp_emails.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of user_otp_emails.
+     */
     distinct?: User_otp_emailScalarFieldEnum | User_otp_emailScalarFieldEnum[]
   }
 
@@ -26033,6 +26205,11 @@ export namespace Prisma {
      * Skip the first `n` user_social_logins.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of user_social_logins.
+     */
     distinct?: User_social_loginScalarFieldEnum | User_social_loginScalarFieldEnum[]
   }
 
@@ -27137,6 +27314,11 @@ export namespace Prisma {
      * Skip the first `n` user_sso_logins.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of user_sso_logins.
+     */
     distinct?: User_sso_loginScalarFieldEnum | User_sso_loginScalarFieldEnum[]
   }
 
@@ -28227,6 +28409,11 @@ export namespace Prisma {
      * Skip the first `n` user_statuses.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of user_statuses.
+     */
     distinct?: User_statusScalarFieldEnum | User_statusScalarFieldEnum[]
   }
 
@@ -29295,6 +29482,11 @@ export namespace Prisma {
      * Skip the first `n` user_status_lus.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of user_status_lus.
+     */
     distinct?: User_status_luScalarFieldEnum | User_status_luScalarFieldEnum[]
   }
 
@@ -30360,6 +30552,11 @@ export namespace Prisma {
      * Skip the first `n` user_status_type_lus.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of user_status_type_lus.
+     */
     distinct?: User_status_type_luScalarFieldEnum | User_status_type_luScalarFieldEnum[]
   }
 
@@ -31505,6 +31702,11 @@ export namespace Prisma {
      * Skip the first `n` user_email_xrefs.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of user_email_xrefs.
+     */
     distinct?: User_email_xrefScalarFieldEnum | User_email_xrefScalarFieldEnum[]
   }
 
@@ -32641,6 +32843,11 @@ export namespace Prisma {
      * Skip the first `n` Clients.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of Clients.
+     */
     distinct?: ClientScalarFieldEnum | ClientScalarFieldEnum[]
   }
 
@@ -33722,6 +33929,11 @@ export namespace Prisma {
      * Skip the first `n` Roles.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of Roles.
+     */
     distinct?: RoleScalarFieldEnum | RoleScalarFieldEnum[]
   }
 
@@ -34889,6 +35101,11 @@ export namespace Prisma {
      * Skip the first `n` RoleAssignments.
      */
     skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of RoleAssignments.
+     */
     distinct?: RoleAssignmentScalarFieldEnum | RoleAssignmentScalarFieldEnum[]
   }
 
@@ -35339,7 +35556,11 @@ export namespace Prisma {
     otp: 'otp',
     expire_at: 'expire_at',
     resend: 'resend',
-    fail_count: 'fail_count'
+    fail_count: 'fail_count',
+    activation_sends: 'activation_sends',
+    activation_failures: 'activation_failures',
+    delivery_due_at: 'delivery_due_at',
+    delivery_recipient: 'delivery_recipient'
   };
 
   export type User_otp_emailScalarFieldEnum = (typeof User_otp_emailScalarFieldEnum)[keyof typeof User_otp_emailScalarFieldEnum]
@@ -36694,6 +36915,10 @@ export namespace Prisma {
     expire_at?: DateTimeFilter<"user_otp_email"> | Date | string
     resend?: BoolFilter<"user_otp_email"> | boolean
     fail_count?: IntFilter<"user_otp_email"> | number
+    activation_sends?: DateTimeNullableListFilter<"user_otp_email">
+    activation_failures?: DateTimeNullableListFilter<"user_otp_email">
+    delivery_due_at?: DateTimeNullableFilter<"user_otp_email"> | Date | string | null
+    delivery_recipient?: StringNullableFilter<"user_otp_email"> | string | null
     user?: XOR<UserScalarRelationFilter, userWhereInput>
   }
 
@@ -36705,6 +36930,10 @@ export namespace Prisma {
     expire_at?: SortOrder
     resend?: SortOrder
     fail_count?: SortOrder
+    activation_sends?: SortOrder
+    activation_failures?: SortOrder
+    delivery_due_at?: SortOrderInput | SortOrder
+    delivery_recipient?: SortOrderInput | SortOrder
     user?: userOrderByWithRelationInput
   }
 
@@ -36720,6 +36949,10 @@ export namespace Prisma {
     expire_at?: DateTimeFilter<"user_otp_email"> | Date | string
     resend?: BoolFilter<"user_otp_email"> | boolean
     fail_count?: IntFilter<"user_otp_email"> | number
+    activation_sends?: DateTimeNullableListFilter<"user_otp_email">
+    activation_failures?: DateTimeNullableListFilter<"user_otp_email">
+    delivery_due_at?: DateTimeNullableFilter<"user_otp_email"> | Date | string | null
+    delivery_recipient?: StringNullableFilter<"user_otp_email"> | string | null
     user?: XOR<UserScalarRelationFilter, userWhereInput>
   }, "id" | "user_id_mode">
 
@@ -36731,6 +36964,10 @@ export namespace Prisma {
     expire_at?: SortOrder
     resend?: SortOrder
     fail_count?: SortOrder
+    activation_sends?: SortOrder
+    activation_failures?: SortOrder
+    delivery_due_at?: SortOrderInput | SortOrder
+    delivery_recipient?: SortOrderInput | SortOrder
     _count?: user_otp_emailCountOrderByAggregateInput
     _avg?: user_otp_emailAvgOrderByAggregateInput
     _max?: user_otp_emailMaxOrderByAggregateInput
@@ -36749,6 +36986,10 @@ export namespace Prisma {
     expire_at?: DateTimeWithAggregatesFilter<"user_otp_email"> | Date | string
     resend?: BoolWithAggregatesFilter<"user_otp_email"> | boolean
     fail_count?: IntWithAggregatesFilter<"user_otp_email"> | number
+    activation_sends?: DateTimeNullableListFilter<"user_otp_email">
+    activation_failures?: DateTimeNullableListFilter<"user_otp_email">
+    delivery_due_at?: DateTimeNullableWithAggregatesFilter<"user_otp_email"> | Date | string | null
+    delivery_recipient?: StringNullableWithAggregatesFilter<"user_otp_email"> | string | null
   }
 
   export type user_social_loginWhereInput = {
@@ -38466,6 +38707,10 @@ export namespace Prisma {
     expire_at: Date | string
     resend?: boolean
     fail_count?: number
+    activation_sends?: user_otp_emailCreateactivation_sendsInput | Date[] | string[]
+    activation_failures?: user_otp_emailCreateactivation_failuresInput | Date[] | string[]
+    delivery_due_at?: Date | string | null
+    delivery_recipient?: string | null
     user: userCreateNestedOneWithoutUser_otp_emailInput
   }
 
@@ -38477,6 +38722,10 @@ export namespace Prisma {
     expire_at: Date | string
     resend?: boolean
     fail_count?: number
+    activation_sends?: user_otp_emailCreateactivation_sendsInput | Date[] | string[]
+    activation_failures?: user_otp_emailCreateactivation_failuresInput | Date[] | string[]
+    delivery_due_at?: Date | string | null
+    delivery_recipient?: string | null
   }
 
   export type user_otp_emailUpdateInput = {
@@ -38485,6 +38734,10 @@ export namespace Prisma {
     expire_at?: DateTimeFieldUpdateOperationsInput | Date | string
     resend?: BoolFieldUpdateOperationsInput | boolean
     fail_count?: IntFieldUpdateOperationsInput | number
+    activation_sends?: user_otp_emailUpdateactivation_sendsInput | Date[] | string[]
+    activation_failures?: user_otp_emailUpdateactivation_failuresInput | Date[] | string[]
+    delivery_due_at?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    delivery_recipient?: NullableStringFieldUpdateOperationsInput | string | null
     user?: userUpdateOneRequiredWithoutUser_otp_emailNestedInput
   }
 
@@ -38496,6 +38749,10 @@ export namespace Prisma {
     expire_at?: DateTimeFieldUpdateOperationsInput | Date | string
     resend?: BoolFieldUpdateOperationsInput | boolean
     fail_count?: IntFieldUpdateOperationsInput | number
+    activation_sends?: user_otp_emailUpdateactivation_sendsInput | Date[] | string[]
+    activation_failures?: user_otp_emailUpdateactivation_failuresInput | Date[] | string[]
+    delivery_due_at?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    delivery_recipient?: NullableStringFieldUpdateOperationsInput | string | null
   }
 
   export type user_otp_emailCreateManyInput = {
@@ -38506,6 +38763,10 @@ export namespace Prisma {
     expire_at: Date | string
     resend?: boolean
     fail_count?: number
+    activation_sends?: user_otp_emailCreateactivation_sendsInput | Date[] | string[]
+    activation_failures?: user_otp_emailCreateactivation_failuresInput | Date[] | string[]
+    delivery_due_at?: Date | string | null
+    delivery_recipient?: string | null
   }
 
   export type user_otp_emailUpdateManyMutationInput = {
@@ -38514,6 +38775,10 @@ export namespace Prisma {
     expire_at?: DateTimeFieldUpdateOperationsInput | Date | string
     resend?: BoolFieldUpdateOperationsInput | boolean
     fail_count?: IntFieldUpdateOperationsInput | number
+    activation_sends?: user_otp_emailUpdateactivation_sendsInput | Date[] | string[]
+    activation_failures?: user_otp_emailUpdateactivation_failuresInput | Date[] | string[]
+    delivery_due_at?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    delivery_recipient?: NullableStringFieldUpdateOperationsInput | string | null
   }
 
   export type user_otp_emailUncheckedUpdateManyInput = {
@@ -38524,6 +38789,10 @@ export namespace Prisma {
     expire_at?: DateTimeFieldUpdateOperationsInput | Date | string
     resend?: BoolFieldUpdateOperationsInput | boolean
     fail_count?: IntFieldUpdateOperationsInput | number
+    activation_sends?: user_otp_emailUpdateactivation_sendsInput | Date[] | string[]
+    activation_failures?: user_otp_emailUpdateactivation_failuresInput | Date[] | string[]
+    delivery_due_at?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    delivery_recipient?: NullableStringFieldUpdateOperationsInput | string | null
   }
 
   export type user_social_loginCreateInput = {
@@ -40065,6 +40334,14 @@ export namespace Prisma {
     security_status_id?: SortOrder
   }
 
+  export type DateTimeNullableListFilter<$PrismaModel = never> = {
+    equals?: Date[] | string[] | ListDateTimeFieldRefInput<$PrismaModel> | null
+    has?: Date | string | DateTimeFieldRefInput<$PrismaModel> | null
+    hasEvery?: Date[] | string[] | ListDateTimeFieldRefInput<$PrismaModel>
+    hasSome?: Date[] | string[] | ListDateTimeFieldRefInput<$PrismaModel>
+    isEmpty?: boolean
+  }
+
   export type user_otp_emailUser_idModeCompoundUniqueInput = {
     user_id: Decimal | DecimalJsLike | number | string
     mode: number
@@ -40078,6 +40355,10 @@ export namespace Prisma {
     expire_at?: SortOrder
     resend?: SortOrder
     fail_count?: SortOrder
+    activation_sends?: SortOrder
+    activation_failures?: SortOrder
+    delivery_due_at?: SortOrder
+    delivery_recipient?: SortOrder
   }
 
   export type user_otp_emailAvgOrderByAggregateInput = {
@@ -40095,6 +40376,8 @@ export namespace Prisma {
     expire_at?: SortOrder
     resend?: SortOrder
     fail_count?: SortOrder
+    delivery_due_at?: SortOrder
+    delivery_recipient?: SortOrder
   }
 
   export type user_otp_emailMinOrderByAggregateInput = {
@@ -40105,6 +40388,8 @@ export namespace Prisma {
     expire_at?: SortOrder
     resend?: SortOrder
     fail_count?: SortOrder
+    delivery_due_at?: SortOrder
+    delivery_recipient?: SortOrder
   }
 
   export type user_otp_emailSumOrderByAggregateInput = {
@@ -41524,10 +41809,28 @@ export namespace Prisma {
     update?: XOR<XOR<security_status_luUpdateToOneWithWhereWithoutUser_group_xrefInput, security_status_luUpdateWithoutUser_group_xrefInput>, security_status_luUncheckedUpdateWithoutUser_group_xrefInput>
   }
 
+  export type user_otp_emailCreateactivation_sendsInput = {
+    set: Date[] | string[]
+  }
+
+  export type user_otp_emailCreateactivation_failuresInput = {
+    set: Date[] | string[]
+  }
+
   export type userCreateNestedOneWithoutUser_otp_emailInput = {
     create?: XOR<userCreateWithoutUser_otp_emailInput, userUncheckedCreateWithoutUser_otp_emailInput>
     connectOrCreate?: userCreateOrConnectWithoutUser_otp_emailInput
     connect?: userWhereUniqueInput
+  }
+
+  export type user_otp_emailUpdateactivation_sendsInput = {
+    set?: Date[] | string[]
+    push?: Date | string | Date[] | string[]
+  }
+
+  export type user_otp_emailUpdateactivation_failuresInput = {
+    set?: Date[] | string[]
+    push?: Date | string | Date[] | string[]
   }
 
   export type userUpdateOneRequiredWithoutUser_otp_emailNestedInput = {
@@ -43056,6 +43359,10 @@ export namespace Prisma {
     expire_at: Date | string
     resend?: boolean
     fail_count?: number
+    activation_sends?: user_otp_emailCreateactivation_sendsInput | Date[] | string[]
+    activation_failures?: user_otp_emailCreateactivation_failuresInput | Date[] | string[]
+    delivery_due_at?: Date | string | null
+    delivery_recipient?: string | null
   }
 
   export type user_otp_emailUncheckedCreateWithoutUserInput = {
@@ -43065,6 +43372,10 @@ export namespace Prisma {
     expire_at: Date | string
     resend?: boolean
     fail_count?: number
+    activation_sends?: user_otp_emailCreateactivation_sendsInput | Date[] | string[]
+    activation_failures?: user_otp_emailCreateactivation_failuresInput | Date[] | string[]
+    delivery_due_at?: Date | string | null
+    delivery_recipient?: string | null
   }
 
   export type user_otp_emailCreateOrConnectWithoutUserInput = {
@@ -43310,6 +43621,10 @@ export namespace Prisma {
     expire_at?: DateTimeFilter<"user_otp_email"> | Date | string
     resend?: BoolFilter<"user_otp_email"> | boolean
     fail_count?: IntFilter<"user_otp_email"> | number
+    activation_sends?: DateTimeNullableListFilter<"user_otp_email">
+    activation_failures?: DateTimeNullableListFilter<"user_otp_email">
+    delivery_due_at?: DateTimeNullableFilter<"user_otp_email"> | Date | string | null
+    delivery_recipient?: StringNullableFilter<"user_otp_email"> | string | null
   }
 
   export type user_social_loginUpsertWithWhereUniqueWithoutUserInput = {
@@ -45344,6 +45659,10 @@ export namespace Prisma {
     expire_at: Date | string
     resend?: boolean
     fail_count?: number
+    activation_sends?: user_otp_emailCreateactivation_sendsInput | Date[] | string[]
+    activation_failures?: user_otp_emailCreateactivation_failuresInput | Date[] | string[]
+    delivery_due_at?: Date | string | null
+    delivery_recipient?: string | null
   }
 
   export type user_social_loginCreateManyUserInput = {
@@ -45413,6 +45732,10 @@ export namespace Prisma {
     expire_at?: DateTimeFieldUpdateOperationsInput | Date | string
     resend?: BoolFieldUpdateOperationsInput | boolean
     fail_count?: IntFieldUpdateOperationsInput | number
+    activation_sends?: user_otp_emailUpdateactivation_sendsInput | Date[] | string[]
+    activation_failures?: user_otp_emailUpdateactivation_failuresInput | Date[] | string[]
+    delivery_due_at?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    delivery_recipient?: NullableStringFieldUpdateOperationsInput | string | null
   }
 
   export type user_otp_emailUncheckedUpdateWithoutUserInput = {
@@ -45422,6 +45745,10 @@ export namespace Prisma {
     expire_at?: DateTimeFieldUpdateOperationsInput | Date | string
     resend?: BoolFieldUpdateOperationsInput | boolean
     fail_count?: IntFieldUpdateOperationsInput | number
+    activation_sends?: user_otp_emailUpdateactivation_sendsInput | Date[] | string[]
+    activation_failures?: user_otp_emailUpdateactivation_failuresInput | Date[] | string[]
+    delivery_due_at?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    delivery_recipient?: NullableStringFieldUpdateOperationsInput | string | null
   }
 
   export type user_otp_emailUncheckedUpdateManyWithoutUserInput = {
@@ -45431,6 +45758,10 @@ export namespace Prisma {
     expire_at?: DateTimeFieldUpdateOperationsInput | Date | string
     resend?: BoolFieldUpdateOperationsInput | boolean
     fail_count?: IntFieldUpdateOperationsInput | number
+    activation_sends?: user_otp_emailUpdateactivation_sendsInput | Date[] | string[]
+    activation_failures?: user_otp_emailUpdateactivation_failuresInput | Date[] | string[]
+    delivery_due_at?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    delivery_recipient?: NullableStringFieldUpdateOperationsInput | string | null
   }
 
   export type user_social_loginUpdateWithoutUserInput = {

@@ -6,7 +6,7 @@
   "deployRoleArn": "arn:aws:iam::811668436784:role/identity-api-v6-dev-deploy",
   "taskRoleArn": "arn:aws:iam::811668436784:role/identity-api-v6-dev-signing-task",
   "executionRoleArn": "arn:aws:iam::811668436784:role/ecsTaskExecutionRole",
-  "cluster": "identity-service-serverless",
+  "cluster": "Member",
   "service": "identity-api-v6",
   "taskFamily": "identity-api-v6",
   "circleciOrgId": "947bef5e-1669-415d-b83c-4fc85155b7df",
@@ -15,5 +15,17 @@
   "branch": "develop",
   "images": {
     "identity-api-v6": "identity-api-v6"
+  },
+  "imageUsers": {
+    "identity-api-v6": "app"
+  },
+  "devJwtParameters": {
+    "identity-api-v6": [
+      "/config/common/global-appvar/JWT_ISSUER_POLICIES",
+      "/config/identity-api-v6/appvar/ACCESS_TOKEN_KMS_KEY_ARN",
+      "/config/identity-api-v6/appvar/ACCESS_TOKEN_AUDIENCE",
+      "/config/identity-api-v6/appvar/ACCESS_TOKEN_TTL_SECONDS",
+      "/config/identity-api-v6/appvar/ACCESS_TOKEN_SIGNING_ALGORITHM"
+    ]
   }
 }
