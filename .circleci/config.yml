@@ -48,7 +48,11 @@ jobs:
         name: Build committed source without AWS or broker credentials
         command: |
           set -euo pipefail
-          python3 -I /tmp/tc-deploy-scripts/build_image.py --dockerfile Dockerfile --image identity-api-v6:candidate
+          target=development
+          case "${CIRCLE_BRANCH:-}" in
+            master|prod) target=release ;;
+          esac
+          python3 -I /tmp/tc-deploy-scripts/build_image.py --dockerfile Dockerfile --target "$target" --image identity-api-v6:candidate
           mkdir -p /tmp/release
           docker save --output /tmp/release/image.tar identity-api-v6:candidate
         no_output_timeout: 30m
