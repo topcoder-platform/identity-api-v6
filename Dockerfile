@@ -56,3 +56,9 @@ USER app
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
     CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/v6/users/validateHandle?handle=Ghostar12345', {redirect:'manual', signal:AbortSignal.timeout(4000)}).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 CMD ["./appStartUp.sh"]
+
+FROM runtime AS development
+ENV IDENTITY_TOKEN_ISSUANCE_ENABLED=false
+
+# The default target retains the existing release configuration.
+FROM runtime AS release

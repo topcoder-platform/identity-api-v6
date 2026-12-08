@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { ConfigModule } from '@nestjs/config';
 import { AuthorizationController } from './authorization.controller';
 import { AuthorizationService } from './authorization.service';
 import { Request, Response } from 'express';
@@ -39,6 +40,7 @@ describe('AuthorizationController', () => {
     };
 
     const module: TestingModule = await Test.createTestingModule({
+      imports: [ConfigModule],
       controllers: [AuthorizationController],
       providers: [
         {
@@ -100,9 +102,9 @@ describe('AuthorizationController', () => {
         secret: 'xyz',
       };
       mockRequest.headers['content-type'] = 'application/x-www-form-urlencoded';
-      mockService.createObjectForm.mockResolvedValue(
-        { id: 'form-id' } as AuthorizationResponse,
-      );
+      mockService.createObjectForm.mockResolvedValue({
+        id: 'form-id',
+      } as AuthorizationResponse);
 
       const result = await controller.createObject(
         mockRequest,
