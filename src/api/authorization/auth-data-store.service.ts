@@ -82,7 +82,7 @@ abstract class DataStoreService {
   ): Promise<AuthorizationResponse> {
     const key = this.getKey(token, target) + ':' + fingerprint(token);
     const pending = this.pending.get(key);
-    if (pending) return pending;
+    if (pending !== undefined) return pending;
     const result = this.renewCurrent(token, target, issue).finally(() =>
       this.pending.delete(key),
     );
@@ -115,7 +115,8 @@ abstract class DataStoreService {
     try {
       const decoded = CommonUtils.parseJWTClaims(token);
       const userId = getClaim(decoded, 'userId');
-      if (userId == null) throw new Error('Missing member ID');
+      if (typeof userId !== 'string' && typeof userId !== 'number')
+        throw new Error('Missing member ID');
       return String(userId);
     } catch (error) {
       this.logger.warn('Failed to extract user-id from JWT token.', error);
@@ -170,18 +171,15 @@ export class InMemoryDataStore extends DataStoreService {
     return Promise.resolve();
   }
 
-  async get(
-    token: string,
-    target: string,
-  ): Promise<AuthorizationResponse | null> {
+  get(token: string, target: string): Promise<AuthorizationResponse | null> {
     if (token == null || token.trim().length === 0) {
-      return null;
+      return Promise.resolve(null);
     }
     const key = this.getKey(token, target);
     const entry = this.store.get(key);
-    if (entry && entry.expires > Date.now()) return entry.auth;
+    if (entry && entry.expires > Date.now()) return Promise.resolve(entry.auth);
     this.store.delete(key);
-    return undefined;
+    return Promise.resolve(undefined);
   }
 
   async delete(token: string, target: string): Promise<void> {

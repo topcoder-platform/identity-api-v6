@@ -145,7 +145,7 @@ export class Auth0Service {
         );
       }
       return response.data as Auth0Credential;
-    } catch (error) {
+    } catch {
       this.logger.warn('Auth0 token request failed');
       throw new InternalServerErrorException(
         'Got unexpected response from remote service.',
