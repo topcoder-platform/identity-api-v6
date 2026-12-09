@@ -42,6 +42,7 @@ describe('AuthorizationService', () => {
     findUserById: jest.fn(),
   };
   const mockAuthDataStore = {
+    renew: jest.fn(),
     put: jest.fn(),
     get: jest.fn(),
     delete: jest.fn(),
@@ -87,6 +88,20 @@ describe('AuthorizationService', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockUserProfileHelper.createProfile.mockReturnValue({
+      providerType: 'twitter',
+    });
+    mockUserProfileHelper.getUserIdByProfile.mockResolvedValue(123);
+    mockPrisma.roleAssignment.findMany.mockResolvedValue([]);
+    mockAuthDataStore.renew.mockImplementation(async (token, target, issue) => {
+      const current = await mockAuthDataStore.get(token, target);
+      if (current?.token !== token)
+        throw new UnauthorizedException('Invalid authorization session');
+      const updated = await issue(current);
+      await mockAuthDataStore.put(updated);
+      return updated;
+    });
+    mockUserService.generateSSOToken.mockResolvedValue('sso-cookie');
     mockCacheManager.get.mockResolvedValue('state123');
     mockAuth0Service.verifyToken.mockResolvedValue({
       userId: 123,
@@ -106,6 +121,7 @@ describe('AuthorizationService', () => {
       .spyOn(CommonUtils, 'parseJWTClaims')
       .mockImplementation(() => {
         return {
+          exp: Math.floor(Date.now() / 1000) + 86400,
           iss: 'https://api.test.com',
           userId: 123,
           email_verified: true,
@@ -115,7 +131,7 @@ describe('AuthorizationService', () => {
     generateJwtSpy = jest
       .spyOn(CommonUtils, 'generateJwt')
       .mockImplementation(() => {
-        return '';
+        return 'issued-token';
       });
 
     const module: TestingModule = await Test.createTestingModule({
@@ -124,6 +140,7 @@ describe('AuthorizationService', () => {
         {
           provide: AccessTokenSigner,
           useValue: {
+            getIssuer: () => 'https://api.test.com',
             sign: (payload: Record<string, unknown>) =>
               CommonUtils.generateJwt(
                 payload,
@@ -268,6 +285,7 @@ describe('AuthorizationService', () => {
         state: 'state123',
         redirectUrl: 'https://test.com',
       };
+      mockUserService.generateSSOToken.mockResolvedValue('sso-cookie');
       mockCacheManager.get.mockResolvedValue('state123');
 
       await service.getTokenByAuthorizationCode(mockReq, mockRes, dto);
@@ -386,7 +404,10 @@ describe('AuthorizationService', () => {
 
       await service.getTokenByAuthorizationCode(mockReq, mockRes, dto);
 
-      expect(mockAuth0Service.getToken).toHaveBeenCalled();
+      expect(mockAuth0Service.getToken).toHaveBeenCalledWith(
+        dto.code,
+        'https://test.com/v6/authorizations?redirectUrl=https%3A%2F%2Ftest.com%2F',
+      );
       expect(mockCacheManager.set).toHaveBeenCalled();
       expect(mockRes.cookie).toHaveBeenCalledTimes(2);
       expect(mockRes.redirect).toHaveBeenCalledWith(
@@ -460,6 +481,31 @@ describe('AuthorizationService', () => {
       expect(mockAuthDataStore.put).toHaveBeenCalled();
     });
 
+    it('writes the verified ID token when the issuer returns an opaque access token', async () => {
+      parseHeaderSpy.mockReturnValue({ alg: 'RS256' });
+      const claims = parseClaimsSpy.getMockImplementation();
+      parseClaimsSpy.mockImplementation((token) => {
+        if (token === 'opaque-access') throw new Error('opaque token');
+        return claims(token);
+      });
+      mockAuth0Service.refreshToken.mockResolvedValue({
+        access_token: 'opaque-access',
+        id_token: 'renewed-id',
+      });
+      const res = { cookie: jest.fn() } as any;
+      const result = await service.createObject({ cookies: {} } as any, res, {
+        externalToken: 'previous-id',
+        refreshToken: 'grant',
+      });
+      expect(result.token).toBe('issued-token');
+      expect(result.refreshToken).toBe('grant');
+      expect(res.cookie).toHaveBeenCalledWith(
+        'tcjwt',
+        'renewed-id',
+        expect.objectContaining({ maxAge: 3600000 }),
+      );
+    });
+
     it('should create authorization from DTO for RS256 algorithm token', async () => {
       const mockReq = { get: () => 'test.com' } as any;
       const mockRes = { cookie: jest.fn() } as any;
@@ -471,7 +517,8 @@ describe('AuthorizationService', () => {
       mockCacheManager.del.mockResolvedValue(null);
       mockCacheManager.set.mockResolvedValue(null);
       mockAuth0Service.refreshToken.mockResolvedValue({
-        access_token: 'test-token',
+        access_token: 'new-access',
+        refresh_token: 'new-grant',
       });
       mockUserProfileHelper.getUserIdByProfile.mockReturnValue(123);
       mockUserService.findUserById.mockResolvedValue({
@@ -488,7 +535,18 @@ describe('AuthorizationService', () => {
       const result = await service.createObject(mockReq, mockRes, dto);
 
       expect(result).toBeDefined();
-      expect(result.token).toBeDefined();
+      expect(result.token).toBe('new-access');
+      expect(result.refreshToken).toBe('new-grant');
+      expect(mockCacheManager.set).toHaveBeenCalledWith(
+        'new-access',
+        'new-grant',
+      );
+      expect(mockRes.cookie).toHaveBeenCalledWith('tcjwt', 'new-access', {
+        maxAge: 3600000,
+      });
+      expect(mockRes.cookie).toHaveBeenCalledWith('tcsso', 'sso-cookie', {
+        maxAge: 3600000,
+      });
       expect(mockAuthDataStore.put).toHaveBeenCalled();
     });
   });
@@ -710,7 +768,7 @@ describe('AuthorizationService', () => {
       expect(mockRes.cookie).not.toHaveBeenCalled();
     });
 
-    it('should allow expired token to verify', async () => {
+    it('rejects an expired caller before accessing the stored refresh grant', async () => {
       const mockReq = {
         headers: { authorization: 'Bearer valid-token' },
       } as any;
@@ -727,11 +785,11 @@ describe('AuthorizationService', () => {
         refreshToken: 'refresh-token',
       });
 
-      const result = await service.getObject(targetId, mockReq, mockRes);
-
-      expect(result).toBeDefined();
-      expect(mockAuthDataStore.put).toHaveBeenCalled();
-      expect(mockRes.cookie).toHaveBeenCalled();
+      await expect(
+        service.getObject(targetId, mockReq, mockRes),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(mockAuthDataStore.get).not.toHaveBeenCalled();
+      expect(mockRes.cookie).not.toHaveBeenCalled();
     });
 
     it('should return authorization for valid token', async () => {
@@ -742,7 +800,7 @@ describe('AuthorizationService', () => {
       const targetId = '1';
 
       mockAuthDataStore.get.mockResolvedValue({
-        token: 'new-token',
+        token: 'valid-token',
         externalToken: 'ext-token',
         refreshToken: 'refresh-token',
       });
@@ -762,7 +820,7 @@ describe('AuthorizationService', () => {
       const targetId = '1';
 
       mockAuthDataStore.get.mockResolvedValue({
-        token: 'new-token',
+        token: 'valid-token',
         externalToken: 'ext-token',
         refreshToken: 'refresh-token',
       });
@@ -784,7 +842,7 @@ describe('AuthorizationService', () => {
       const targetId = '1';
 
       mockAuthDataStore.get.mockResolvedValue({
-        token: 'new-token',
+        token: 'valid-token',
         externalToken: 'ext-token',
         refreshToken: 'refresh-token',
       });
@@ -800,7 +858,7 @@ describe('AuthorizationService', () => {
       expect(mockRes.cookie).not.toHaveBeenCalled();
     });
 
-    it('should allow token expired error while creating new token', async () => {
+    it('updates both cookies and persists the rotated grant before upstream expiry', async () => {
       const mockReq = {
         headers: { authorization: 'Bearer valid-token' },
       } as any;
@@ -808,25 +866,39 @@ describe('AuthorizationService', () => {
       const targetId = '1';
 
       mockAuthDataStore.get.mockResolvedValue({
-        token: 'new-token',
+        token: 'valid-token',
         externalToken: 'ext-token',
         refreshToken: 'refresh-token',
       });
-      const err = new Error('token expired');
-      err.name = 'TokenExpiredError';
-      (CommonUtils.generateJwt as jest.Mock).mockRejectedValueOnce(err);
+      const valid = parseClaimsSpy.getMockImplementation();
+      parseClaimsSpy.mockImplementation((token) =>
+        token === 'ext-token'
+          ? { ...valid(token), exp: Math.floor(Date.now() / 1000) + 10 }
+          : valid(token),
+      );
       mockAuth0Service.refreshToken.mockResolvedValueOnce({
         id_token: 'id-token',
+        refresh_token: 'rotated',
       });
 
       const result = await service.getObject(targetId, mockReq, mockRes);
 
       expect(result).toBeDefined();
-      expect(mockAuthDataStore.put).toHaveBeenCalled();
-      expect(mockRes.cookie).toHaveBeenCalled();
+      expect(mockAuthDataStore.put).toHaveBeenCalledWith(
+        expect.objectContaining({
+          refreshToken: 'rotated',
+          externalToken: 'id-token',
+        }),
+      );
+      expect(mockRes.cookie).toHaveBeenCalledWith('tcjwt', 'id-token', {
+        maxAge: 3600000,
+      });
+      expect(mockRes.cookie).toHaveBeenCalledWith('tcsso', 'sso-cookie', {
+        maxAge: 3600000,
+      });
     });
 
-    it('should throw error if refresh token is not provided when token expires', async () => {
+    it('rejects an invalid upstream token when no refresh grant is available', async () => {
       const mockReq = {
         headers: { authorization: 'Bearer valid-token' },
       } as any;
@@ -834,14 +906,18 @@ describe('AuthorizationService', () => {
       const targetId = '1';
 
       mockAuthDataStore.get.mockResolvedValue({
-        token: 'new-token',
+        token: 'valid-token',
         externalToken: 'ext-token',
         refreshToken: null,
       });
-      const err = new Error('token expired');
-      err.name = 'TokenExpiredError';
-      (CommonUtils.generateJwt as jest.Mock).mockRejectedValueOnce(err);
+      const valid = parseClaimsSpy.getMockImplementation();
+      parseClaimsSpy.mockImplementation((token) =>
+        token === 'ext-token'
+          ? { ...valid(token), exp: Math.floor(Date.now() / 1000) + 10 }
+          : valid(token),
+      );
 
+      mockAuth0Service.verifyToken.mockResolvedValueOnce({});
       await expect(
         service.getObject(targetId, mockReq, mockRes),
       ).rejects.toThrow(Error);
@@ -858,13 +934,16 @@ describe('AuthorizationService', () => {
       const targetId = '1';
 
       mockAuthDataStore.get.mockResolvedValue({
-        token: 'new-token',
+        token: 'valid-token',
         externalToken: 'ext-token',
         refreshToken: 'refresh-token',
       });
-      const err = new Error('token expired');
-      err.name = 'TokenExpiredError';
-      (CommonUtils.generateJwt as jest.Mock).mockRejectedValueOnce(err);
+      const valid = parseClaimsSpy.getMockImplementation();
+      parseClaimsSpy.mockImplementation((token) =>
+        token === 'ext-token'
+          ? { ...valid(token), exp: Math.floor(Date.now() / 1000) + 10 }
+          : valid(token),
+      );
       mockAuth0Service.refreshToken.mockRejectedValueOnce(
         new Error('refresh error'),
       );
@@ -885,13 +964,16 @@ describe('AuthorizationService', () => {
       const targetId = '1';
 
       mockAuthDataStore.get.mockResolvedValue({
-        token: 'new-token',
+        token: 'valid-token',
         externalToken: 'ext-token',
         refreshToken: 'refresh-token',
       });
-      const err = new Error('token expired');
-      err.name = 'TokenExpiredError';
-      (CommonUtils.generateJwt as jest.Mock).mockRejectedValueOnce(err);
+      const valid = parseClaimsSpy.getMockImplementation();
+      parseClaimsSpy.mockImplementation((token) =>
+        token === 'ext-token'
+          ? { ...valid(token), exp: Math.floor(Date.now() / 1000) + 10 }
+          : valid(token),
+      );
       mockAuth0Service.refreshToken.mockResolvedValueOnce({});
 
       await expect(
@@ -916,6 +998,7 @@ describe('AuthorizationService', () => {
       });
       (CommonUtils.parseJWTClaims as jest.Mock).mockImplementation(() => {
         return {
+          exp: Math.floor(Date.now() / 1000) + 86400,
           iss: 'https://another-test.com',
         };
       });
@@ -935,7 +1018,7 @@ describe('AuthorizationService', () => {
       const fields = 'token,target';
 
       mockAuthDataStore.get.mockResolvedValue({
-        token: 'new-token',
+        token: 'valid-token',
         externalToken: 'ext-token',
         refreshToken: 'refresh-token',
       });

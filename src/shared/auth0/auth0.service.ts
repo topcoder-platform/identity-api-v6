@@ -1,4 +1,8 @@
-import { verifySignedJwt } from 'tc-core-library-js';
+import {
+  createJwtVerifier,
+  JwtVerifier,
+  verifySignedJwt,
+} from 'tc-core-library-js';
 import { HttpService } from '@nestjs/axios';
 import {
   HttpStatus,
@@ -15,6 +19,7 @@ import { ConfigurationService } from '../../config/configuration.service';
 export class Auth0Service {
   private readonly logger: Logger = new Logger(Auth0Service.name);
 
+  private idTokenVerifier: JwtVerifier;
   readonly clientId: string;
   readonly clientSecret: string;
   private readonly nonInteractiveClientId: string;
@@ -70,6 +75,19 @@ export class Auth0Service {
    */
   async verifyToken(auth0Token: string): Promise<Record<string, any>> {
     try {
+      if (CommonUtils.parseJWTHeader(auth0Token).alg === 'RS256') {
+        this.idTokenVerifier ??= createJwtVerifier({
+          issuers: [
+            {
+              issuer: `https://${this.domain}/`,
+              algorithm: 'RS256',
+              audience: this.clientId,
+            },
+          ],
+        });
+        const claims = await this.idTokenVerifier.verify(auth0Token);
+        return claims.isMachine ? {} : claims;
+      }
       const secretBuffer = Buffer.from(this.clientSecret, 'base64');
 
       const decoded = verifySignedJwt(auth0Token, secretBuffer, {
@@ -79,7 +97,6 @@ export class Auth0Service {
       });
       return Promise.resolve(decoded as Record<string, any>);
     } catch (error) {
-      // will never catch the exp here as the token is deem valid at the step
       this.logger.warn('Error parsing auth0 token', error);
       return Promise.resolve({});
     }
@@ -119,16 +136,17 @@ export class Auth0Service {
   ): Promise<Auth0Credential> {
     try {
       this.logger.debug(`Sending Auth0 request with url: ${url}`);
-      const response = await firstValueFrom(this.httpService.post(url, params));
+      const response = await firstValueFrom(
+        this.httpService.post(url, params, { timeout: 15_000 }),
+      );
       if (!response.data || response.status !== (HttpStatus.OK as number)) {
         throw new Error(
           `Got unexpected response from remote service. ${response.status}`,
         );
       }
-      this.logger.debug(`Got Auth0 response content: ${response.data}`);
       return response.data as Auth0Credential;
-    } catch (error) {
-      this.logger.warn(error);
+    } catch {
+      this.logger.warn('Auth0 token request failed');
       throw new InternalServerErrorException(
         'Got unexpected response from remote service.',
       );

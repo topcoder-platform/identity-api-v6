@@ -22,6 +22,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { AuthorizationService } from './authorization.service';
+import { IdentityTokenIssuanceGuard } from './identity-token-issuance.guard';
 import { Request, Response } from 'express';
 import {
   AuthorizationCreateRequest,
@@ -118,6 +119,11 @@ export class AuthorizationController {
    * @returns Promise<AuthorizationResponse>
    */
   @Post()
+  @UseGuards(IdentityTokenIssuanceGuard)
+  @ApiResponse({
+    status: HttpStatus.FORBIDDEN,
+    description: 'Identity token issuance is disabled.',
+  })
   @ApiOperation({
     summary: 'create authorization',
     description: describeAccess({
@@ -272,6 +278,11 @@ export class AuthorizationController {
    * @returns Promise<AuthorizationResponse> Authorization object response
    */
   @Get(':resourceId')
+  @UseGuards(IdentityTokenIssuanceGuard)
+  @ApiResponse({
+    status: HttpStatus.FORBIDDEN,
+    description: 'Identity token issuance is disabled.',
+  })
   @ApiBearerAuth()
   @ApiOperation({
     summary:
