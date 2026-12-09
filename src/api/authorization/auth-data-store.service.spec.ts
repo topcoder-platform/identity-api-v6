@@ -77,6 +77,49 @@ describe('AuthDataStore', () => {
       expect(result).toEqual(mockAuthResponse);
     });
 
+    it('retains a session beyond 24 hours and expires it after 90 days', async () => {
+      await service.put(mockAuthResponse);
+      jest.advanceTimersByTime(25 * 3600000);
+      expect(
+        await service.get(mockAuthResponse.token, mockAuthResponse.target),
+      ).toEqual(mockAuthResponse);
+      jest.advanceTimersByTime(90 * 86400000);
+      expect(
+        await service.get(mockAuthResponse.token, mockAuthResponse.target),
+      ).toBeUndefined();
+    });
+
+    it('shares a concurrent exchange and rejects a previous bearer after replacement', async () => {
+      await service.put(mockAuthResponse);
+      const updated = {
+        ...mockAuthResponse,
+        token: 'next-token',
+        refreshToken: 'next-grant',
+      };
+      const issue = jest.fn().mockResolvedValue(updated);
+      const renew = () =>
+        service.renew(mockAuthResponse.token, mockAuthResponse.target, issue);
+      expect(await Promise.all([renew(), renew()])).toEqual([updated, updated]);
+      expect(issue).toHaveBeenCalledTimes(1);
+      await expect(renew()).rejects.toThrow('Invalid authorization session');
+    });
+
+    it('does not recreate a session deleted during an exchange', async () => {
+      await service.put(mockAuthResponse);
+      const renew = service.renew(
+        mockAuthResponse.token,
+        mockAuthResponse.target,
+        async (auth) => {
+          await service.delete(auth.token, auth.target);
+          return { ...auth, token: 'next-token' };
+        },
+      );
+      await expect(renew).rejects.toThrow('Authorization session changed');
+      expect(
+        await service.get(mockAuthResponse.token, mockAuthResponse.target),
+      ).toBeUndefined();
+    });
+
     it('should delete authorization data', async () => {
       await service.put(mockAuthResponse);
       await service.delete(mockAuthResponse.token, mockAuthResponse.target);

@@ -51,6 +51,7 @@ const AUTH_REFRESH_LOG_KEY_PREFIX = 'identity:';
 const AUTH_REFRESH_LOG_KEY_DELIM = ',';
 
 type CachedAuthorizationState = {
+  callbackUrl?: string;
   redirectUrl: string;
   state: string;
 };
@@ -85,16 +86,6 @@ export class AuthorizationService {
    * @returns void
    */
   async loginRedirect(req: Request, res: Response, nextParam?: string) {
-    const domain = this.auth0.domain;
-    const clientId = this.auth0.clientId;
-    const redirectUri = req.hostname;
-    let protocol = req.secure ? 'https' : 'http';
-    if (
-      typeof redirectUri === 'string' &&
-      this.isTopcoderHostname(redirectUri)
-    ) {
-      protocol = 'https';
-    }
     const referer = req.headers['referer'];
     const requestedRedirect =
       typeof nextParam === 'string'
@@ -110,22 +101,13 @@ export class AuthorizationService {
       CommonUtils.generateAlphaNumericString(Constants.defaultAuthStateLength),
     ).toString('base64');
 
+    const callbackUrl = this.createCallbackUrl(req, redirectUrl);
     await this.cacheManager.set(AUTH0_STATE_CACHE_PREFIX_KEY + state, {
       redirectUrl,
       state,
+      callbackUrl,
     } satisfies CachedAuthorizationState);
-
-    const returlUrl = this.createAuth0AuthorizeUrl(
-      domain,
-      clientId,
-      protocol,
-      redirectUri,
-      redirectUrl,
-      state,
-      true,
-    );
-    // set response
-    res.redirect(302, returlUrl);
+    res.redirect(302, this.createAuth0AuthorizeUrl(callbackUrl, state, true));
     return;
   }
 
@@ -161,27 +143,11 @@ export class AuthorizationService {
       throw new BadRequestException('Invalid authorization state.');
     }
 
-    if (dto.error && dto.error === 'login_required') {
-      const domain = this.auth0.domain;
-      const clientId = this.auth0.clientId;
-      const redirectUri = req.hostname;
-      let protocol = req.secure ? 'https' : 'http';
-      if (
-        typeof redirectUri === 'string' &&
-        this.isTopcoderHostname(redirectUri)
-      ) {
-        protocol = 'https';
-      }
-      const resultUrl = this.createAuth0AuthorizeUrl(
-        domain,
-        clientId,
-        protocol,
-        redirectUri,
-        redirectUrl,
-        dto.state,
-        false,
-      );
-      res.redirect(resultUrl);
+    const callbackUrl =
+      (typeof cachedState === 'object' && cachedState.callbackUrl) ||
+      this.createCallbackUrl(req, redirectUrl);
+    if (dto.error === 'login_required') {
+      res.redirect(this.createAuth0AuthorizeUrl(callbackUrl, dto.state, false));
       return;
     }
     if (typeof dto.code !== 'string' || dto.code.trim().length === 0) {
@@ -192,7 +158,7 @@ export class AuthorizationService {
 
     const credential: Auth0Credential = await this.auth0.getToken(
       dto.code,
-      redirectUrl,
+      callbackUrl,
     );
 
     const userId = await this.requireVerifiedTokenUser(credential.id_token);
@@ -204,9 +170,9 @@ export class AuthorizationService {
 
     credential.refresh_token = null;
 
-    const cookieOptions = { maxAge: this.cookieExpirySeconds };
-    res.cookie(Constants.tcJwtCookieName, credential.id_token, cookieOptions);
+    const cookieOptions = this.cookieOptions(credential.id_token, req);
     const token = await this.userService.generateSSOToken(userId);
+    res.cookie(Constants.tcJwtCookieName, credential.id_token, cookieOptions);
     res.cookie(Constants.tcSsoCookieName, token, cookieOptions);
 
     await this.cacheManager.del(AUTH0_STATE_CACHE_PREFIX_KEY + dto.state);
@@ -274,37 +240,27 @@ export class AuthorizationService {
     );
   }
 
-  /**
-   * Constructs the Auth0 authorize URL using URLSearchParams so nested callback
-   * and destination values cannot inject additional authorization parameters.
-   * @param domain Auth0 tenant domain
-   * @param clientId Auth0 client identifier
-   * @param protocol Identity API callback protocol
-   * @param redirectHost Identity API callback host
-   * @param redirectUrl Approved post-authentication browser destination
-   * @param state CSRF state value
-   * @param promptNone Whether to request silent authentication
-   * @returns Encoded Auth0 authorize URL
-   */
+  private createCallbackUrl(req: Request, redirectUrl: string): string {
+    const hostname = req.hostname || req.get('host');
+    const protocol =
+      req.secure || this.isTopcoderHostname(hostname) ? 'https' : 'http';
+    const callback = new URL('/v6/authorizations', `${protocol}://${hostname}`);
+    callback.searchParams.set('redirectUrl', redirectUrl);
+    return callback.toString();
+  }
+
   private createAuth0AuthorizeUrl(
-    domain: string,
-    clientId: string,
-    protocol: string,
-    redirectHost: string,
-    redirectUrl: string,
+    callbackUrl: string,
     state: string,
     promptNone: boolean,
   ): string {
-    const callback = new URL(
-      '/v6/authorizations',
-      `${protocol}://${redirectHost}`,
+    const authorize = new URL('/authorize', `https://${this.auth0.domain}`);
+    authorize.searchParams.set('client_id', this.auth0.clientId);
+    authorize.searchParams.set('redirect_uri', callbackUrl);
+    authorize.searchParams.set(
+      'audience',
+      new URL('/v6', callbackUrl).toString(),
     );
-    callback.searchParams.set('redirectUrl', redirectUrl);
-
-    const authorize = new URL('/authorize', `https://${domain}`);
-    authorize.searchParams.set('client_id', clientId);
-    authorize.searchParams.set('redirect_uri', callback.toString());
-    authorize.searchParams.set('audience', `${protocol}://${redirectHost}/v6`);
     authorize.searchParams.set('scope', 'openid profile offline_access');
     authorize.searchParams.set('response_type', 'code');
     authorize.searchParams.set('state', state);
@@ -326,7 +282,6 @@ export class AuthorizationService {
     dto: AuthorizationCreateDto,
   ): Promise<AuthorizationResponse> {
     let auth: AuthorizationResponse = { ...dto };
-    let isRs256Token: boolean = false;
     if (dto == null) {
       const authCode = this.getAuthorizationParam('Auth0Code', req);
       CommonUtils.validateStringThrow(authCode);
@@ -338,13 +293,20 @@ export class AuthorizationService {
       }
       const header = CommonUtils.parseJWTHeader(auth.externalToken);
       if (header['alg'] === Constants.jwtRs256Algorithm) {
-        isRs256Token = true;
         const refreshToken = dto.refreshToken;
         const cred = await this.auth0.refreshToken(refreshToken);
-        await this.requireVerifiedTokenUser(cred.access_token);
-        await this.cacheManager.del(auth.externalToken);
-        await this.cacheManager.set(cred.access_token, refreshToken);
-        auth.token = cred.access_token;
+        const memberToken = cred.id_token ?? cred.access_token;
+        const userId = await this.requireVerifiedTokenUser(memberToken);
+        auth.refreshToken = cred.refresh_token ?? refreshToken;
+        await this.cacheManager.set(cred.access_token, auth.refreshToken);
+        if (auth.externalToken !== cred.access_token) {
+          await this.cacheManager.del(auth.externalToken);
+        }
+        auth.externalToken = memberToken;
+        auth.token =
+          !cred.id_token || this.isMemberAccessToken(cred.access_token, userId)
+            ? cred.access_token
+            : await this.createMemberJWT(userId);
       } else {
         auth.token = await this.createJWTToken(dto.externalToken);
       }
@@ -353,7 +315,7 @@ export class AuthorizationService {
 
     await this.addZendeskInfo(auth);
     await this.updateLastLoginDate(auth);
-    await this.processTCCookies(auth, req, res, isRs256Token);
+    await this.processTCCookies(auth, req, res);
     await this.authDataStore.put(auth);
     return auth;
   }
@@ -450,25 +412,19 @@ export class AuthorizationService {
       if (!verified) {
         throw new UnauthorizedException('Invalid token');
       }
-      auth = await this.authDataStore.get(token, targetId);
-      if (auth == null) {
-        throw new UnauthorizedException('Unauthorized');
-      }
-      // create new token
-      try {
-        const newToken = await this.createJWTToken(auth.externalToken);
-        if (newToken == null) {
-          throw new Error('Failed to create JWT token.');
-        }
-        auth.token = newToken;
-      } catch (e) {
-        if (e?.name === 'TokenExpiredError') {
-          auth.token = await this.refresh(auth.refreshToken);
-        } else {
-          throw e;
-        }
-      }
-      await this.authDataStore.put(auth);
+      auth = await this.authDataStore.renew(
+        token,
+        targetId,
+        async (current) => {
+          const expiresAt =
+            CommonUtils.parseJWTClaims(current.externalToken).exp * 1000;
+          if (current.refreshToken && expiresAt <= Date.now() + 65_000)
+            return this.renewAuthorization(current);
+          const newToken = await this.createJWTToken(current.externalToken);
+          if (!newToken) throw new Error('Failed to create JWT token.');
+          return { ...current, token: newToken };
+        },
+      );
     } else {
       const cred = new Auth0Credential();
       cred.id_token = token;
@@ -476,13 +432,44 @@ export class AuthorizationService {
       auth = await this.createCredentialAuthorization(cred);
     }
 
-    await this.processTCCookies(auth, req, res, false);
+    await this.processTCCookies(auth, req, res);
     // filter result
     if (fields && fields.trim().length > 0) {
       const keys = fields.split(',');
       return CommonUtils.pick(auth, keys);
     }
     return auth as AuthorizationResponse;
+  }
+
+  private isMemberAccessToken(token: string, userId: number): boolean {
+    // OIDC access tokens can be opaque or lack the browser's identity claims.
+    try {
+      const claims = CommonUtils.parseJWTClaims(token);
+      return (
+        hasVerifiedEmail(claims) &&
+        Number(getClaim(claims, 'userId')) === userId
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  private async renewAuthorization(
+    auth: AuthorizationResponse,
+  ): Promise<AuthorizationResponse> {
+    const credential = await this.auth0.refreshToken(auth.refreshToken);
+    if (!credential?.id_token)
+      throw new UnauthorizedException('Refresh failed');
+    const userId = await this.requireVerifiedTokenUser(credential.id_token);
+    if (userId !== this.extractUserId(auth)) {
+      throw new UnauthorizedException('Refresh session member mismatch');
+    }
+    return {
+      ...auth,
+      token: await this.createMemberJWT(userId),
+      externalToken: credential.id_token,
+      refreshToken: credential.refresh_token ?? auth.refreshToken,
+    };
   }
 
   /**
@@ -508,24 +495,6 @@ export class AuthorizationService {
   }
 
   /**
-   * Refresh to get new token
-   * @param refreshToken refresh token
-   * @returns new token
-   */
-  private async refresh(refreshToken: string): Promise<string> {
-    if (refreshToken == null) {
-      throw new Error('refreshToken must be specified.');
-    }
-    const auth = await this.auth0.refreshToken(refreshToken);
-    if (auth == null || auth.id_token == null) {
-      throw new Error(
-        `Failed to refresh token. refresh-token: ${refreshToken}`,
-      );
-    }
-    return await this.createJWTToken(auth.id_token);
-  }
-
-  /**
    * Check token issuer from same domain
    * @param token access token
    * @returns true if issuer is from same domain
@@ -548,10 +517,6 @@ export class AuthorizationService {
     try {
       await CommonUtils.verifyJwtToken(token, validIssuers, secret);
     } catch (e) {
-      if (e?.name === 'TokenExpiredError') {
-        // ignore this error
-        return true;
-      }
       this.logger.warn(`Failed to verify token.`, e);
       return false;
     }
@@ -601,50 +566,38 @@ export class AuthorizationService {
    * @param auth authorization
    * @param req request
    * @param res response
-   * @param isRs256Token token is RS256 type
    */
   private async processTCCookies(
     auth: AuthorizationResponse,
     req: Request,
     res: Response,
-    isRs256Token: boolean,
   ) {
-    const rememberMe: boolean = this.getRememberMe(req);
-    let maxAge = this.cookieExpirySeconds;
-    if (rememberMe) {
-      maxAge = MAX_COOKIE_EXPIRY_SECONDS;
-    }
-    const cookieOptions = { maxAge };
-    res.cookie(
-      Constants.tcJwtCookieName,
-      isRs256Token ? auth.token : auth.externalToken,
-      cookieOptions,
-    );
-    if (auth.token != null) {
-      const userId = this.extractUserId(auth);
-      res.cookie(
-        Constants.tcSsoCookieName,
-        this.userService.generateSSOToken(userId),
-        cookieOptions,
-      );
-    }
-    return Promise.resolve();
+    const jwt = auth.externalToken;
+    const options = this.cookieOptions(jwt, req);
+    const ssoToken =
+      auth.token == null
+        ? null
+        : await this.userService.generateSSOToken(this.extractUserId(auth));
+    res.cookie(Constants.tcJwtCookieName, jwt, options);
+    if (ssoToken != null)
+      res.cookie(Constants.tcSsoCookieName, ssoToken, options);
   }
 
-  /**
-   * Get remember me flag from request
-   * @param req request
-   * @returns remember me flag
-   */
-  private getRememberMe(req: Request) {
-    if (req.cookies) {
-      Object.entries(req.cookies).forEach(([name, value]) => {
-        if (name.toLowerCase() === Constants.rememberMeFlag) {
-          return Boolean(value);
-        }
-      });
-    }
-    return false;
+  private cookieOptions(token: string, req: Request) {
+    const rememberMe = Object.entries(req.cookies ?? {}).some(
+      ([name, value]) =>
+        name.toLowerCase() === Constants.rememberMeFlag &&
+        (value === true || value === 'true' || value === '1'),
+    );
+    const seconds = rememberMe
+      ? MAX_COOKIE_EXPIRY_SECONDS
+      : this.cookieExpirySeconds;
+    const { exp } = CommonUtils.parseJWTClaims(token);
+    if (!Number.isFinite(exp) || exp * 1000 <= Date.now())
+      throw new UnauthorizedException('Missing or expired cookie token');
+    return {
+      maxAge: Math.max(0, Math.min(seconds * 1000, exp * 1000 - Date.now())),
+    };
   }
 
   /**
@@ -758,7 +711,10 @@ export class AuthorizationService {
    * @returns jwt token
    */
   private async createJWTToken(auth0Token: string): Promise<string> {
-    const userId = await this.getUserId(auth0Token);
+    return this.createMemberJWT(await this.getUserId(auth0Token));
+  }
+
+  private async createMemberJWT(userId: number): Promise<string> {
     const issuer = CommonUtils.createIssuerFor(
       this.config.getCommon().authDomain,
     );
@@ -864,7 +820,17 @@ export class AuthorizationService {
         message: 'Activate your account before logging in.',
       });
     }
-    // create profile
+    const memberId = getClaim(decoded, 'userId');
+    if (
+      memberId !== undefined &&
+      CommonUtils.parseJWTHeader(auth0Token).alg === Constants.jwtRs256Algorithm
+    ) {
+      const id = Number(memberId);
+      if (!Number.isSafeInteger(id) || id <= 0)
+        throw new UnauthorizedException('Invalid member identity');
+      return id;
+    }
+    // Fall back to the linked social identity for legacy Auth0 tokens.
     const profile = this.userProfileHelper.createProfile(decoded);
     // check provider type
     const providerType = ProviderTypes[profile.providerType];
@@ -919,11 +885,8 @@ export class AuthorizationService {
       if (sub != null) {
         return parseInt(sub.substring(Constants.auth0SubPrefix.length));
       }
-    } catch (error) {
-      this.logger.error(
-        `Failed to extract userId from JWT. token: ${token}, `,
-        error,
-      );
+    } catch {
+      this.logger.error('Failed to extract member ID from JWT.');
     }
     return null;
   }
