@@ -41,7 +41,8 @@ describe('Identity token issuance routes', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    settings.IDENTITY_TOKEN_ISSUANCE_ENABLED = 'false';
+    delete settings.IDENTITY_TOKEN_ISSUANCE_ENABLED;
+    settings.IDENTITY_ISSUANCE_ENABLED = 'false';
   });
 
   afterAll(() => app.close());
@@ -77,8 +78,8 @@ describe('Identity token issuance routes', () => {
   it.each([undefined, 'true'])(
     'uses existing handlers when the flag is %s',
     async (value) => {
-      if (value === undefined) delete settings.IDENTITY_TOKEN_ISSUANCE_ENABLED;
-      else settings.IDENTITY_TOKEN_ISSUANCE_ENABLED = value;
+      if (value === undefined) delete settings.IDENTITY_ISSUANCE_ENABLED;
+      else settings.IDENTITY_ISSUANCE_ENABLED = value;
       const http = request(app.getHttpServer());
       await http
         .post('/v6/authorizations')
@@ -93,8 +94,14 @@ describe('Identity token issuance routes', () => {
     },
   );
 
+  it('honors a legacy disable setting when the new flag is absent', async () => {
+    delete settings.IDENTITY_ISSUANCE_ENABLED;
+    settings.IDENTITY_TOKEN_ISSUANCE_ENABLED = 'false';
+    await request(app.getHttpServer()).get('/v6/authorizations/1').expect(403);
+  });
+
   it('rejects an unrecognized flag value', async () => {
-    settings.IDENTITY_TOKEN_ISSUANCE_ENABLED = 'tru';
+    settings.IDENTITY_ISSUANCE_ENABLED = 'tru';
     await request(app.getHttpServer()).get('/v6/authorizations/1').expect(403);
   });
 });

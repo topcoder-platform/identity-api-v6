@@ -58,7 +58,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
 CMD ["./appStartUp.sh"]
 
 FROM runtime AS development
-ENV IDENTITY_TOKEN_ISSUANCE_ENABLED=false
+ENV IDENTITY_ISSUANCE_ENABLED=false
 
 # The default target retains the existing release configuration.
 FROM runtime AS release
