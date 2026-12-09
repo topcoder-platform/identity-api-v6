@@ -12,6 +12,6 @@ Production is not changed. This dev policy intentionally does not trust the prod
 
 ## Dev issuance policy
 
-The dev image sets `IDENTITY_TOKEN_ISSUANCE_ENABLED=false`. The API guard returns HTTP 403 on `POST /v6/authorizations` (JSON and service-account forms) and the legacy token exchange at `GET /v6/authorizations/:resourceId`. It runs before either handler calls the authorization service. Login, the OAuth callback, client validation, logout and the public JWKS keep their existing handlers.
+The dev image sets `IDENTITY_ISSUANCE_ENABLED=false`. The API guard returns HTTP 403 on `POST /v6/authorizations` (JSON and service-account forms) and the legacy token exchange at `GET /v6/authorizations/:resourceId`. It runs before either handler calls the authorization service. Login, the OAuth callback, client validation, logout and the public JWKS keep their existing handlers.
 
-To re-enable issuance for an approved test, set the application container's `IDENTITY_TOKEN_ISSUANCE_ENABLED` to the literal `true` and replace its tasks. Restore the dev default after testing. The standard release image preserves the existing behavior when the setting is absent. The signing algorithm and the Auth0 browser and machine-token verifier policies are configured independently.
+To re-enable issuance for an approved test, set the application container's `IDENTITY_ISSUANCE_ENABLED` to the literal `true` and replace its tasks. Restore the dev default after testing. The standard release image preserves the existing behavior when the setting is absent. The signing algorithm and the Auth0 browser and machine-token verifier policies are configured independently.
