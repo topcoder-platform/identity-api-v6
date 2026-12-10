@@ -1,5 +1,11 @@
 # identity-api-v6 — Data flow and classification
 
+## Personally identifiable information (PII)
+
+**Account and contact data.** Identity stores user IDs, handles, first, middle and last names, linked email addresses, and identity-provider associations that can include a social email address. Verification and recovery flows also handle delivery recipient details. [schema.prisma](../prisma/schema.prisma) · [email-change.service.ts](../src/api/user/email-change.service.ts)
+
+**Authentication records.** Identifiers in signed claims, provider-account links and session records can connect authentication activity to an individual. Use a redacted case reference for troubleshooting. Keep addresses, raw tokens, one-time codes and recovery messages out of shared evidence. [authorization.service.ts](../src/api/authorization/authorization.service.ts) · [two-factor-auth.service.ts](../src/api/user/two-factor-auth.service.ts)
+
 ## Data in motion
 
 Resolve the identity and validate the relevant issuance or account policy. For token issuance select the configured signing path and bind claims to the verified identity. Relying services verify signed tokens against their own issuer and audience policy. Key publication, verifier caches and token lifetimes determine the safe signing-key transition window.
