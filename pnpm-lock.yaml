@@ -18,7 +18,7 @@ overrides:
   handlebars: 4.7.10
   csv-parse: 7.0.2
   '@faker-js/faker': 10.6.0
-  node-forge: 1.4.3
+  node-forge: 1.4.4
   '@xhmikosr/decompress': 10.2.2
   piscina: 4.9.4
   joi: 18.3.1
@@ -4061,8 +4061,8 @@ packages:
     resolution: {integrity: sha512-Z3lTE9pLaJF47NyMhd4ww1yFTAP8YhYI8SleJiHzM46Fgpm5cnNzSl9XfzFNqbaz+VlJrIj3fXQ4DeN1Rjm6cw==}
     engines: {node: '>=18'}
 
-  node-forge@1.4.3:
-    resolution: {integrity: sha512-P6wzfh6t70avmV8FrVEAd/36sOPJQ+hkaJVX1Laap9J/77m7M0eyozDvc8SwnDf4P7MP94gwbAAo0rg3YVXT+g==}
+  node-forge@1.4.4:
+    resolution: {integrity: sha512-T6VRRpF3+czIGcXW/LOeoD7Ej28d8CF1UMEAbJyJRUtYMvyXAgxUPW2kbUibumvV9LiUQAznJOFyeYclzSJMMg==}
     engines: {node: '>= 6.13.0'}
 
   node-int64@0.4.0:
@@ -9377,7 +9377,7 @@ snapshots:
       emojilib: 2.4.0
       skin-tone: 2.0.0
 
-  node-forge@1.4.3: {}
+  node-forge@1.4.4: {}
 
   node-int64@0.4.0: {}
 
@@ -9647,7 +9647,7 @@ snapshots:
       js-sha512: 0.9.0
       lodash: 4.18.1
       mime-types: 2.1.35
-      node-forge: 1.4.3
+      node-forge: 1.4.4
       node-oauth1: 1.3.0
       performance-now: 2.1.0
       postman-collection: 4.4.0(patch_hash=17b540b14b6535c79f5c2f5416e3d4461863b60277b152d57bbca198010988dd)
