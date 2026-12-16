@@ -279,3 +279,7 @@ continue after JWT verification.
 Passport and middleware both use these common settings. `JWT_VALIDATION_MODE`,
 `JWT_ISSUER_URL`, and `JWT_JWKS_URI` no longer select a separate access-token policy.
 Internal purpose-bound signing keys such as `JWT_SECRET` retain their existing use.
+
+## Production technical and security runbook
+
+[Service overview and runbook contents](docs/runbook-01-service-overview.md)
