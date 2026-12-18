@@ -58,6 +58,7 @@ import { PrismaClient } from '@prisma/client'; // Import PrismaClient
 import { PRISMA_CLIENT } from '../../shared/prisma/prisma.module'; // Import injection token
 import { MachineScopes } from '../../core/constant/constants';
 import { CommonUtils } from '../../shared/util/common.utils';
+import { sanitizeForLogging } from '../../shared/util/log-sanitizer.util';
 import { MemberStatus } from '../../dto/member';
 import { describeAccess } from '../../shared/swagger/access-description.util';
 import { setPaginationHeaders } from '../../shared/util/pagination.util';
@@ -227,7 +228,7 @@ function getAuthenticatedUser(req: Request): AuthenticatedUser {
     );
   } else {
     logger.warn(
-      `[getAuthenticatedUser] req.user is NOT present. Headers: ${JSON.stringify(req.headers)}`,
+      `[getAuthenticatedUser] req.user is NOT present. Headers: ${JSON.stringify(sanitizeForLogging(req.headers))}`,
     );
   }
 
@@ -1081,7 +1082,7 @@ export class UserController {
     @Req() req: Request,
   ): Promise<void> {
     this.logger.log(
-      `[deleteSSOUserLogin] Received request to delete SSO login for user ID: ${userId}. Query: ${JSON.stringify(query)}. Headers: ${JSON.stringify(req.headers)}`,
+      `[deleteSSOUserLogin] Received request to delete SSO login for user ID: ${userId}. Query: ${JSON.stringify(query)}. Headers: ${JSON.stringify(sanitizeForLogging(req.headers))}`,
     );
     const authUser = getAuthenticatedUser(req);
     this.logger.debug(
