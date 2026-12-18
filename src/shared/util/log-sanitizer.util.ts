@@ -16,8 +16,19 @@ function isSensitiveKey(key: string): boolean {
     normalizedKey === 'otp' ||
     normalizedKey.endsWith('otp') ||
     normalizedKey === 'apikey' ||
-    normalizedKey.endsWith('apikey')
+    normalizedKey.endsWith('apikey') ||
+    // activation codes prove email ownership
+    normalizedKey.includes('activationcode')
   );
+}
+
+/**
+ * Query parameter names that carry one-time secrets in URLs, for example
+ * `GET /users/email-change/verify?code=` and the legacy `?token=` alias.
+ */
+function isSensitiveQueryKey(key: string): boolean {
+  const normalizedKey = normalizeKey(key);
+  return normalizedKey === 'code' || isSensitiveKey(key);
 }
 
 function sanitizeValue(value: unknown, seen: WeakSet<object>): unknown {
@@ -39,6 +50,16 @@ function sanitizeValue(value: unknown, seen: WeakSet<object>): unknown {
 
   if (Buffer.isBuffer(value)) {
     return `[Buffer:${value.length}]`;
+  }
+
+  // Values such as Prisma Decimal serialize through toJSON; keep that output
+  // instead of walking their internal fields.
+  const toJSON = (value as { toJSON?: unknown }).toJSON;
+  if (typeof toJSON === 'function') {
+    const serialized: unknown = toJSON.call(value);
+    if (serialized !== value) {
+      return sanitizeValue(serialized, seen);
+    }
   }
 
   if (seen.has(value)) {
@@ -64,4 +85,33 @@ function sanitizeValue(value: unknown, seen: WeakSet<object>): unknown {
 
 export function sanitizeForLogging(value: unknown): unknown {
   return sanitizeValue(value, new WeakSet<object>());
+}
+
+/**
+ * Redacts secret-bearing query parameter values from a request URL before it
+ * is logged. The path and other parameters are kept as they are.
+ * @param url request URL such as `req.originalUrl`
+ * @returns the URL with sensitive query values replaced by `[REDACTED]`
+ */
+export function sanitizeUrlForLogging(url: string | undefined): string {
+  if (typeof url !== 'string') return '';
+  const queryStart = url.indexOf('?');
+  if (queryStart === -1) return url;
+  const query = url
+    .slice(queryStart + 1)
+    .split('&')
+    .map((pair) => {
+      const separator = pair.indexOf('=');
+      if (separator === -1) return pair;
+      const rawKey = pair.slice(0, separator);
+      let key = rawKey;
+      try {
+        key = decodeURIComponent(rawKey);
+      } catch {
+        // keep the raw key when it is not valid percent-encoding
+      }
+      return isSensitiveQueryKey(key) ? `${rawKey}=${REDACTED}` : pair;
+    })
+    .join('&');
+  return `${url.slice(0, queryStart)}?${query}`;
 }

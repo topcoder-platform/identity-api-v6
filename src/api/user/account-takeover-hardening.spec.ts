@@ -3,6 +3,7 @@ import {
   GoneException,
   HttpException,
   HttpStatus,
+  Logger,
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { Decimal } from '@prisma/client/runtime/client';
@@ -17,6 +18,7 @@ import {
   TFA_OTP_MAX_ATTEMPTS,
 } from './two-factor-auth.service';
 import { UserController } from './user.controller';
+import { EventService } from '../../shared/event/event.service';
 
 /**
  * Regression tests for the account-takeover findings (B1-B5) in the
@@ -361,5 +363,26 @@ describe('Account takeover hardening', () => {
         GoneException,
       );
     });
+  });
+});
+
+describe('EventService logging', () => {
+  it('does not log the payload of enveloped notifications', async () => {
+    const logSpy = jest.spyOn(Logger.prototype, 'log');
+    const debugSpy = jest.spyOn(Logger.prototype, 'debug');
+    const service = new EventService({} as any, {
+      postEvent: jest.fn().mockResolvedValue(undefined),
+    });
+    await service.postEnvelopedNotification('userpasswordreset', {
+      data: { token: 'live-reset-token', user: { activation_code: '123456' } },
+    });
+    const logged = [...logSpy.mock.calls, ...debugSpy.mock.calls]
+      .map((c) => (typeof c[0] === 'string' ? c[0] : JSON.stringify(c[0])))
+      .join('\n');
+    expect(logged).toContain('userpasswordreset');
+    expect(logged).not.toContain('live-reset-token');
+    expect(logged).not.toContain('123456');
+    logSpy.mockRestore();
+    debugSpy.mockRestore();
   });
 });
