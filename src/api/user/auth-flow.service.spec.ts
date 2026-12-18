@@ -18,7 +18,6 @@ import {
   InternalServerErrorException,
   NotFoundException,
   UnauthorizedException,
-  ConflictException,
   Logger,
 } from '@nestjs/common';
 import {
@@ -36,7 +35,6 @@ import { MemberPrismaService } from '../../shared/member-prisma/member-prisma.se
 
 // Constants from AuthFlowService
 const OTP_ACTIVATION_JWT_AUDIENCE = 'emailactivation';
-const ONE_TIME_TOKEN_JWT_AUDIENCE = 'onetime_email_update';
 const PASSWORD_RESET_TOKEN_CACHE_PREFIX = 'PWD_RESET_TOKEN';
 
 // Null logger
@@ -423,199 +421,6 @@ describe('AuthFlowService', () => {
     });
   });
 
-  describe('generateOneTimeToken', () => {
-    const userId = 1;
-    const userIdString = '1';
-    const passwordPlain = 'decryptedPassword'; // This should match the mock decryption output
-    const mockUser = createMockUserModel({
-      user_id: new Decimal(userId),
-      handle: 'activeUser',
-      status: 'A',
-    });
-    const mockSecurityUser = createMockSecurityUserModel({
-      user_id: 'activeUser',
-      password: 'expectedEncryptedPassword',
-    });
-
-    beforeEach(() => {
-      prismaOltp.user.findUnique.mockResolvedValue(mockUser);
-      prismaOltp.security_user.findUnique.mockResolvedValue(mockSecurityUser);
-      (jwt.sign as jest.Mock).mockReturnValue('generated.one.time.token');
-      (uuidv4 as jest.Mock).mockReturnValue('test-jti');
-    });
-
-    it('should generate a one-time token for valid credentials', async () => {
-      const token = await service.generateOneTimeToken(
-        userIdString,
-        passwordPlain,
-      );
-      expect(prismaOltp.user.findUnique).toHaveBeenCalledWith({
-        where: { user_id: userId },
-        select: expect.any(Object),
-      });
-      expect(prismaOltp.security_user.findUnique).toHaveBeenCalledWith({
-        where: { user_id: mockUser.handle },
-        select: { password: true },
-      });
-      expect(jwt.sign).toHaveBeenCalledWith(
-        {
-          sub: userIdString,
-          aud: ONE_TIME_TOKEN_JWT_AUDIENCE,
-          jti: 'test-jti',
-        },
-        'test-jwt-secret',
-        { expiresIn: `${(service as any).oneTimeTokenExpirySeconds}s` },
-      );
-      expect(token).toBe('generated.one.time.token');
-    });
-
-    it('should throw BadRequestException for missing userId or password', async () => {
-      await expect(
-        service.generateOneTimeToken('', passwordPlain),
-      ).rejects.toThrow(BadRequestException);
-      await expect(
-        service.generateOneTimeToken(userIdString, ''),
-      ).rejects.toThrow(BadRequestException);
-    });
-    it('should throw BadRequestException for invalid userId format', async () => {
-      await expect(
-        service.generateOneTimeToken('abc', passwordPlain),
-      ).rejects.toThrow(BadRequestException);
-    });
-    it('should throw NotFoundException if user not found', async () => {
-      prismaOltp.user.findUnique.mockResolvedValue(null);
-      await expect(
-        service.generateOneTimeToken(userIdString, passwordPlain),
-      ).rejects.toThrow(NotFoundException);
-    });
-    it('should throw ForbiddenException if user is not active', async () => {
-      prismaOltp.user.findUnique.mockResolvedValue({
-        ...mockUser,
-        status: 'U',
-      });
-      await expect(
-        service.generateOneTimeToken(userIdString, passwordPlain),
-      ).rejects.toThrow(ForbiddenException);
-    });
-    it('should throw InternalServerErrorException if security record not found', async () => {
-      prismaOltp.security_user.findUnique.mockResolvedValue(null);
-      await expect(
-        service.generateOneTimeToken(userIdString, passwordPlain),
-      ).rejects.toThrow(InternalServerErrorException);
-    });
-    it('should throw InternalServerErrorException on VerifyLegacyPassword decryption error', async () => {
-      mockVerifyLegacyPassword.mockImplementation(() => {
-        throw new InternalServerErrorException('Password encoding failed.');
-      });
-      await expect(
-        service.generateOneTimeToken(userIdString, passwordPlain),
-      ).rejects.toThrow(InternalServerErrorException);
-    });
-    it('should throw UnauthorizedException for password mismatch', async () => {
-      mockVerifyLegacyPassword.mockReturnValue(false);
-      await expect(
-        service.generateOneTimeToken(userIdString, 'wrongPassword'),
-      ).rejects.toThrow(UnauthorizedException);
-    });
-  });
-
-  describe('updateEmailWithOneTimeToken', () => {
-    const userId = 1;
-    const userIdString = '1';
-    const newEmail = 'newprimary@example.com';
-    const oneTimeToken = 'valid.one.time.token';
-    const jti = 'test-jti';
-    const mockUser = createMockUserModel({
-      user_id: new Decimal(userId),
-      handle: 'testUser',
-    });
-    const mockOldPrimaryEmail = createMockEmailModel({
-      user_id: new Decimal(userId),
-      address: 'oldprimary@example.com',
-      primary_ind: new Decimal(1),
-      status_id: new Decimal(1),
-    });
-
-    beforeEach(() => {
-      (verifySignedJwt as jest.Mock).mockReturnValue({
-        sub: userIdString,
-        aud: ONE_TIME_TOKEN_JWT_AUDIENCE,
-        jti,
-      });
-      cacheManager.get.mockResolvedValue(null); // JTI not used yet
-      cacheManager.set.mockResolvedValue(undefined);
-      userService.checkEmailAvailabilityForUser.mockResolvedValue(undefined);
-      prismaOltp.email.findFirst
-        .mockResolvedValueOnce(mockOldPrimaryEmail) // Find current primary
-        .mockResolvedValueOnce(null); // New email does not exist globally
-      prismaOltp.$queryRaw.mockResolvedValueOnce([{ nextval: BigInt(202) }]); // Next email_id
-      prismaOltp.email.create.mockResolvedValue(
-        createMockEmailModel({
-          email_id: new Decimal(202),
-          address: newEmail,
-          user_id: new Decimal(userId),
-          primary_ind: new Decimal(1),
-          status_id: new Decimal(1),
-        }),
-      );
-      prismaOltp.email.update.mockResolvedValue({} as EmailModel);
-      prismaOltp.user.findUnique.mockResolvedValue(mockUser); // For event publishing
-      eventService.postEnvelopedNotification.mockResolvedValue(undefined);
-    });
-
-    it('should throw BadRequest for invalid user ID or missing/invalid email', async () => {
-      await expect(
-        service.updateEmailWithOneTimeToken('abc', newEmail, oneTimeToken),
-      ).rejects.toThrow(BadRequestException);
-      await expect(
-        service.updateEmailWithOneTimeToken(userIdString, '', oneTimeToken),
-      ).rejects.toThrow(BadRequestException);
-      await expect(
-        service.updateEmailWithOneTimeToken(
-          userIdString,
-          'bademail',
-          oneTimeToken,
-        ),
-      ).rejects.toThrow(BadRequestException);
-    });
-    it('should throw GoneException if token is expired', async () => {
-      (verifySignedJwt as jest.Mock).mockImplementation(() => {
-        throw new jwt.TokenExpiredError('expired');
-      });
-      await expect(
-        service.updateEmailWithOneTimeToken(
-          userIdString,
-          newEmail,
-          oneTimeToken,
-        ),
-      ).rejects.toThrow(GoneException);
-    });
-    it('should throw ForbiddenException if token subject mismatch', async () => {
-      (verifySignedJwt as jest.Mock).mockReturnValue({
-        sub: '2',
-        aud: ONE_TIME_TOKEN_JWT_AUDIENCE,
-        jti,
-      });
-      await expect(
-        service.updateEmailWithOneTimeToken(
-          userIdString,
-          newEmail,
-          oneTimeToken,
-        ),
-      ).rejects.toThrow(ForbiddenException);
-    });
-    it('should throw ForbiddenException if JTI already used', async () => {
-      cacheManager.get.mockResolvedValue('used');
-      await expect(
-        service.updateEmailWithOneTimeToken(
-          userIdString,
-          newEmail,
-          oneTimeToken,
-        ),
-      ).rejects.toThrow(ForbiddenException);
-    });
-  });
-
   describe('initiatePasswordReset', () => {
     const emailOrHandle = 'user@example.com';
     const mockUser = {
@@ -701,11 +506,13 @@ describe('AuthFlowService', () => {
         service.initiatePasswordReset(emailOrHandle),
       ).rejects.toThrow(ForbiddenException);
     });
-    it('should throw ConflictException if reset token already cached', async () => {
-      cacheManager.get.mockResolvedValue('existingToken');
+    it('should return quietly without a new email if a hashed reset token is already cached', async () => {
+      cacheManager.get.mockResolvedValue('a'.repeat(64));
       await expect(
         service.initiatePasswordReset(emailOrHandle),
-      ).rejects.toThrow(ConflictException);
+      ).resolves.toBeUndefined();
+      expect(cacheManager.set).not.toHaveBeenCalled();
+      expect(mockEventService.postEnvelopedNotification).not.toHaveBeenCalled();
     });
     it('should not send email if user has no primary email address, but not throw error', async () => {
       userService.findUserByEmailOrHandle.mockResolvedValue({

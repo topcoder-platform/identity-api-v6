@@ -36,7 +36,7 @@ import {
   nextActivationSend,
   activationAttemptRetry,
 } from './activation-code';
-import { randomUUID as uuidv4 } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { Constants } from '../../core/constant/constants';
 import { MemberStatus } from '../../dto/member/member.status.enum';
 import { MemberPrismaService } from '../../shared/member-prisma/member-prisma.service';
@@ -45,10 +45,39 @@ import { ValidationService } from './validation.service';
 import { CommonUtils } from '../../shared/util/common.utils';
 
 const OTP_ACTIVATION_JWT_AUDIENCE = 'emailactivation';
-const ONE_TIME_TOKEN_JWT_AUDIENCE = 'onetime_email_update';
-const ONE_TIME_TOKEN_CACHE_PREFIX_JTI = 'USED_JTI_OTT';
 const PASSWORD_RESET_TOKEN_CACHE_PREFIX = 'ap:identity:reset-tokens:'; // same as v3 java
-const PASSWORD_RESET_TOKEN_LENGTH = 6; // Or longer for more security, Java used 6 alphanumeric
+const PASSWORD_RESET_ATTEMPTS_CACHE_PREFIX =
+  'ap:identity:reset-token-attempts:';
+// 32 alphanumeric characters is about 190 bits, so guessing is not practical.
+// The legacy Java value of 6 characters could be brute-forced.
+export const PASSWORD_RESET_TOKEN_LENGTH = 32;
+// Wrong guesses allowed before the issued token is thrown away.
+export const PASSWORD_RESET_MAX_ATTEMPTS = 5;
+// One message for every reset failure, so callers cannot tell an unknown
+// user, an expired token and a wrong token apart.
+export const PASSWORD_RESET_INVALID_TOKEN_MESSAGE =
+  'The password reset token is invalid or has expired.';
+
+/**
+ * Hashes a password reset token so the cache never holds the usable value.
+ * @param token reset token as emailed to the member
+ * @returns hex SHA-256 digest of the token
+ */
+function hashResetToken(token: string): string {
+  return createHash('sha256').update(token, 'utf8').digest('hex');
+}
+
+/**
+ * Compares two hex digests in constant time.
+ * @param a first digest
+ * @param b second digest
+ * @returns true when both digests are equal
+ */
+function digestsMatch(a: string, b: string): boolean {
+  const left = Buffer.from(a, 'hex');
+  const right = Buffer.from(b, 'hex');
+  return left.length === right.length && timingSafeEqual(left, right);
+}
 
 @Injectable()
 export class AuthFlowService {
@@ -56,7 +85,6 @@ export class AuthFlowService {
   private readonly jwtSecret: string;
   private readonly resetTokenExpirySeconds: number;
   private readonly activationResendExpirySeconds: number;
-  private readonly oneTimeTokenExpirySeconds: number;
   private readonly legacyBlowfishKey: string; // For legacy password decryption
   private readonly authDomain: string;
 
@@ -76,7 +104,6 @@ export class AuthFlowService {
     this.jwtSecret = this.configService.get<string>('JWT_SECRET')!;
     this.resetTokenExpirySeconds = 30 * 60; // Example: 30 mins
     this.activationResendExpirySeconds = 1 * 60 * 60; // Example: 1 hour
-    this.oneTimeTokenExpirySeconds = 10 * 60; // Example: 10 mins
     this.legacyBlowfishKey = this.configService.get<string>(
       'LEGACY_BLOWFISH_KEY',
     )!;
@@ -336,271 +363,6 @@ export class AuthFlowService {
     });
   }
 
-  async generateOneTimeToken(
-    userIdString: string,
-    passwordPlain: string,
-  ): Promise<string> {
-    this.logger.log(
-      `Attempting to generate one-time token for user ID: ${userIdString}`,
-    );
-    if (!userIdString || !passwordPlain) {
-      throw new BadRequestException('User ID and password are required.');
-    }
-    const userId = parseInt(userIdString, 10);
-    if (isNaN(userId)) {
-      throw new BadRequestException('Invalid User ID format.');
-    }
-
-    // 1. Fetch user by ID to get handle and status
-    const user = await this.prismaClient.user.findUnique({
-      where: { user_id: userId },
-      select: { user_id: true, handle: true, status: true },
-    });
-
-    if (!user) {
-      this.logger.warn(`generateOneTimeToken: User not found for ID ${userId}`);
-      throw new NotFoundException('User not found.');
-    }
-
-    if (user.status != MemberStatus.ACTIVE) {
-      this.logger.warn(
-        `generateOneTimeToken: User ${user.handle} (ID: ${userId}) is not active (status: ${user.status}).`,
-      );
-      throw new ForbiddenException('User account is not active.');
-    }
-
-    // 2. Fetch Encrypted Password from security_user using the user's handle
-    const securityUserRecord = await this.prismaClient.security_user.findUnique(
-      {
-        where: { user_id: user.handle }, // security_user.user_id is the user handle
-        select: { password: true },
-      },
-    );
-
-    if (!securityUserRecord || !securityUserRecord.password) {
-      this.logger.error(
-        `generateOneTimeToken: Security record or password not found for user handle ${user.handle} (ID: ${userId})`,
-      );
-      throw new InternalServerErrorException(
-        'User security information not found.',
-      );
-    }
-
-    // Verify Password
-    const passwordsMatching = this.userService.verifyLegacyPassword(
-      passwordPlain,
-      securityUserRecord.password,
-    );
-
-    // Compare Passwords
-    if (!passwordsMatching) {
-      this.logger.warn(
-        `generateOneTimeToken: Password mismatch for ${user.handle} (ID: ${userId})`,
-      );
-      throw new UnauthorizedException('Invalid credentials.');
-    }
-    this.logger.log(
-      `User ${userId} authenticated for one-time token generation.`,
-    );
-
-    // 5. Generate JWT
-    const jti = uuidv4(); // Unique token identifier
-    const payload = {
-      sub: userId.toString(),
-      aud: ONE_TIME_TOKEN_JWT_AUDIENCE,
-      jti: jti,
-    };
-    const token = jwt.sign(payload, this.jwtSecret, {
-      expiresIn: `${this.oneTimeTokenExpirySeconds}s`,
-    });
-
-    // Note: Unlike Java UserResource, we are not caching the token string itself.
-    // Instead, we rely on JWT expiry and will cache the JTI if we need to ensure it's used only once.
-    this.logger.log(
-      `Generated one-time token (JTI: ${jti}) for user ${userId}`,
-    );
-    return token as string;
-  }
-
-  async updateEmailWithOneTimeToken(
-    userIdString: string,
-    newEmail: string,
-    token: string,
-  ): Promise<void> {
-    this.logger.log(
-      `Attempting to update email for user ID ${userIdString} to ${newEmail} using one-time token.`,
-    );
-    const userId = parseInt(userIdString, 10);
-    if (isNaN(userId)) {
-      throw new BadRequestException('Invalid User ID format.');
-    }
-
-    // 1. Validate JWT (signature, expiry, audience, subject)
-    let decodedPayload: jwt.JwtPayload;
-    try {
-      decodedPayload = verifySignedJwt(token, this.jwtSecret, {
-        audience: ONE_TIME_TOKEN_JWT_AUDIENCE,
-      }) as jwt.JwtPayload;
-      if (decodedPayload.sub !== userId.toString()) {
-        throw new ForbiddenException('Token subject does not match user ID.');
-      }
-    } catch (error) {
-      this.logger.warn(`One-time token validation failed: ${error.message}`);
-      if (error instanceof jwt.TokenExpiredError)
-        throw new GoneException('One-time token has expired.');
-      throw new ForbiddenException('Invalid or expired one-time token.');
-    }
-
-    // 2. Check if JTI has been used (optional, for strict one-time use if not relying purely on short expiry)
-    const jti = decodedPayload.jti;
-    if (jti) {
-      const jtiCacheKey = `${ONE_TIME_TOKEN_CACHE_PREFIX_JTI}:${jti}`;
-      const used = await this.cacheManager.get<string>(jtiCacheKey);
-      if (used) {
-        this.logger.warn(`One-time token JTI ${jti} has already been used.`);
-        throw new ForbiddenException(
-          'This one-time token has already been used.',
-        );
-      }
-      // Mark JTI as used by caching it for the duration of its potential validity or a bit longer
-      await this.cacheManager.set(
-        jtiCacheKey,
-        'used',
-        this.oneTimeTokenExpirySeconds * 1000,
-      );
-    }
-    this.logger.log(`One-time token validated for user ${userId}. JTI: ${jti}`);
-
-    // 3. Validate newEmail format and uniqueness against OTHER users
-    await this.validationService.validateEmail(newEmail, userId);
-
-    // 4. Prisma Transaction: Update email - SIMPLIFIED TO JUST UPDATE THE EXISTING PRIMARY EMAIL
-    await this.prismaClient.$transaction(async (prisma) => {
-      const newEmailLower = newEmail.toLowerCase();
-
-      // Find the user first
-      const userInDB = await prisma.user.findUnique({
-        where: { user_id: userId },
-      });
-
-      if (!userInDB) {
-        throw new NotFoundException(`User ${userId} not found.`);
-      }
-
-      // Find the current primary email for the user
-      const currentPrimaryEmail = await prisma.email.findFirst({
-        where: {
-          user_id: userId,
-          primary_ind: Constants.primaryEmailFlag,
-          email_type_id: Constants.standardEmailType,
-        },
-      });
-
-      if (!currentPrimaryEmail) {
-        throw new NotFoundException(
-          `No primary email found for user ${userId}.`,
-        );
-      }
-
-      const oldEmail = currentPrimaryEmail.address;
-
-      // If the new email is the same as current, no need to update
-      if (oldEmail === newEmailLower) {
-        this.logger.log(
-          `Email ${newEmail} is already the primary email for user ${userId}. No changes needed.`,
-        );
-        return;
-      }
-
-      // Check if new email is already taken by another user as primary
-      const existingEmailRecord = await prisma.email.findFirst({
-        where: {
-          address: newEmailLower,
-          user_id: { not: userId },
-          primary_ind: Constants.primaryEmailFlag,
-        },
-      });
-
-      if (existingEmailRecord) {
-        throw new BadRequestException(
-          'Email address is already in use by another user.',
-        );
-      }
-
-      // Simply UPDATE the existing primary email record with the new email address
-      await prisma.email.update({
-        where: { email_id: currentPrimaryEmail.email_id },
-        data: {
-          address: newEmailLower,
-          // status_id: new Decimal(1), // Set to verified status since token was validated
-          modify_date: new Date(),
-        },
-      });
-
-      this.logger.log(
-        `Updated existing primary email record ${currentPrimaryEmail.email_id.toNumber()} from ${oldEmail} to ${newEmailLower} for user ${userId} (verified via token)`,
-      );
-
-      // Update the user record
-      await prisma.user.update({
-        where: { user_id: userId },
-        data: {
-          modify_date: new Date(),
-        },
-      });
-
-      this.logger.log(
-        `Primary email updated to ${newEmail} for user ${userId}.`,
-      );
-    });
-
-    // 4b. Update members.member status to ACTIVE and email to the new value
-    try {
-      const newEmailLower = newEmail.toLowerCase();
-      await this.memberPrisma.member.update({
-        where: { userId: Number(userId) },
-        data: {
-          status: MemberDbStatus.ACTIVE,
-          email: newEmailLower,
-        },
-      });
-      this.logger.log(
-        `Updated members.member for user ${userId}: status ACTIVE and email ${newEmailLower}.`,
-      );
-    } catch (err) {
-      this.logger.error(
-        `Failed to update members.member for user ${userId}: ${err.message}`,
-        err.stack,
-      );
-      // Intentionally not throwing to avoid failing the main identity update
-    }
-
-    // 5. Publish user.updated event
-    try {
-      const user = await this.prismaClient.user.findUnique({
-        where: { user_id: userId },
-      });
-      if (user) {
-        // Use postEnvelopedNotification for standard events
-        await this.eventService.postEnvelopedNotification(
-          'event.user.updated',
-          {
-            userId: userId.toString(),
-            handle: user.handle,
-            email: newEmail, // This is the new email being set
-          },
-        );
-        this.logger.log(
-          `Published 'user.updated' event for email change, user ${userId}`,
-        );
-      }
-    } catch (eventError) {
-      this.logger.error(
-        `Failed to publish user.updated event for email change, user ${userId}: ${eventError.message}`,
-      );
-    }
-  }
-
   async initiatePasswordReset(
     emailOrHandle: string,
     resetPasswordUrlPrefix?: string,
@@ -649,14 +411,16 @@ export class AuthFlowService {
     const resetTokenCacheKey = `${PASSWORD_RESET_TOKEN_CACHE_PREFIX}:${user.user_id.toNumber()}`;
     const existingCachedToken =
       await this.cacheManager.get<string>(resetTokenCacheKey);
-    if (existingCachedToken) {
+    // Entries written before tokens were hashed are replaced, so a pending
+    // legacy token cannot block a new request.
+    if (existingCachedToken && /^[0-9a-f]{64}$/.test(existingCachedToken)) {
+      // Java threw a 409 here, which told anonymous callers that the account
+      // exists and has a live reset. Return quietly instead; the email that
+      // was already sent is still valid.
       this.logger.warn(
-        `Password reset token already issued for user ${user.user_id.toNumber()}.`,
+        `Password reset token already issued for user ${user.user_id.toNumber()}; not issuing another.`,
       );
-      // Java logic threw an error here. Adhering to that.
-      throw new ConflictException(
-        'Password reset token has already been issued. Please check your email or wait for it to expire.',
-      );
+      return;
     }
 
     const resetToken = CommonUtils.generateAlphaNumericString(
@@ -665,8 +429,11 @@ export class AuthFlowService {
     const expirySeconds = this.resetTokenExpirySeconds;
     await this.cacheManager.set(
       resetTokenCacheKey,
-      resetToken,
+      hashResetToken(resetToken),
       expirySeconds * 1000,
+    );
+    await this.cacheManager.del(
+      `${PASSWORD_RESET_ATTEMPTS_CACHE_PREFIX}:${user.user_id.toNumber()}`,
     );
     this.logger.log(
       `Password reset token generated and cached for user ${user.user_id.toNumber()}`,
@@ -1524,6 +1291,37 @@ export class AuthFlowService {
   }
 
   /**
+   * Atomically records one OTP attempt, but only while the row is under the
+   * attempt limit. Doing the check and the increment in one statement stops
+   * parallel guesses from all passing the limit check.
+   * @param id OTP row id
+   * @param maxAttempts attempt limit
+   * @returns the new attempt count, or null when the limit was already reached
+   * @throws InternalServerErrorException When the update fails
+   */
+  async reserveUserOtpAttempt(
+    id: number,
+    maxAttempts: number,
+  ): Promise<number | null> {
+    try {
+      const rows = await this.prismaClient.$queryRaw<{ fail_count: number }[]>`
+        UPDATE identity.user_otp_email
+           SET fail_count = fail_count + 1
+         WHERE id = ${id} AND fail_count < ${maxAttempts}
+     RETURNING fail_count`;
+      return rows.length > 0 ? Number(rows[0].fail_count) : null;
+    } catch (error) {
+      this.logger.error(
+        `Error reserving user otp attempt: ${error.message}`,
+        error.stack,
+      );
+      throw new InternalServerErrorException(
+        "Error updating 'user otp email' fail count",
+      );
+    }
+  }
+
+  /**
    * Update user OTP attempts
    * @param id OTP ID
    * @param failCount New fail count
@@ -1578,19 +1376,39 @@ export class AuthFlowService {
       user = await this.userService.findUserByEmailOrHandle(email);
     }
     if (!user) {
-      throw new NotFoundException('User does not exist');
+      throw new BadRequestException(PASSWORD_RESET_INVALID_TOKEN_MESSAGE);
     }
 
-    // get cache key
-    const resetTokenCacheKey = `${PASSWORD_RESET_TOKEN_CACHE_PREFIX}:${user.user_id.toNumber()}`;
-    const existingCachedToken =
+    const userIdNum = user.user_id.toNumber();
+    const resetTokenCacheKey = `${PASSWORD_RESET_TOKEN_CACHE_PREFIX}:${userIdNum}`;
+    const attemptsCacheKey = `${PASSWORD_RESET_ATTEMPTS_CACHE_PREFIX}:${userIdNum}`;
+    const storedTokenHash =
       await this.cacheManager.get<string>(resetTokenCacheKey);
-    if (!existingCachedToken) {
-      throw new BadRequestException('Token is expired');
+    if (!storedTokenHash) {
+      throw new BadRequestException(PASSWORD_RESET_INVALID_TOKEN_MESSAGE);
     }
-    // compare with request
-    if (existingCachedToken !== credential.resetToken) {
-      throw new BadRequestException('Token is incorrect');
+    if (
+      !digestsMatch(
+        storedTokenHash,
+        hashResetToken(String(credential.resetToken)),
+      )
+    ) {
+      const attempts =
+        ((await this.cacheManager.get<number>(attemptsCacheKey)) ?? 0) + 1;
+      if (attempts >= PASSWORD_RESET_MAX_ATTEMPTS) {
+        this.logger.warn(
+          `Password reset token for user ${userIdNum} invalidated after ${attempts} wrong attempts.`,
+        );
+        await this.cacheManager.del(resetTokenCacheKey);
+        await this.cacheManager.del(attemptsCacheKey);
+      } else {
+        await this.cacheManager.set(
+          attemptsCacheKey,
+          attempts,
+          this.resetTokenExpirySeconds * 1000,
+        );
+      }
+      throw new BadRequestException(PASSWORD_RESET_INVALID_TOKEN_MESSAGE);
     }
 
     try {
@@ -1612,8 +1430,9 @@ export class AuthFlowService {
       throw new InternalServerErrorException('Failed to update password');
     }
 
-    // delete the token from cache
+    // the token is single-use
     await this.cacheManager.del(resetTokenCacheKey);
+    await this.cacheManager.del(attemptsCacheKey);
     // return user as per java code
     return user;
   }

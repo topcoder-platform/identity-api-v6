@@ -8,6 +8,8 @@ import {
   BadRequestException,
   GoneException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
 } from '@nestjs/common';
 import { PRISMA_CLIENT } from '../../shared/prisma/prisma.module';
 import { Prisma, PrismaClient } from '@prisma/client';
@@ -23,7 +25,7 @@ import { AuthFlowService } from './auth-flow.service'; // For OTP completion
 import * as jwt from 'jsonwebtoken';
 import { RoleService } from '../role/role.service';
 import { addMinutes, isBefore } from 'date-fns';
-import { randomInt } from 'node:crypto';
+import { randomInt, timingSafeEqual } from 'node:crypto';
 
 export const TFA_OTP_CACHE_PREFIX_KEY = 'USER_2FA_OTP';
 export const TFA_OTP_RESEND_TOKEN_CACHE_PREFIX_KEY = 'USER_2FA_RESEND_OTP';
@@ -31,6 +33,19 @@ export const TFA_OTP_EXPIRY_SECONDS = 5 * 60; // 5 minutes
 export const TFA_RESEND_TOKEN_EXPIRY_SECONDS = 10 * 60; // 10 minutes
 export const TFA_OTP_MAX_ATTEMPTS = 3; // only 3 as per legacy Java code
 export const OTP_2FA_MODE = 2;
+
+/**
+ * Constant-time comparison of a stored OTP with a submitted one.
+ * @param expected stored OTP
+ * @param actual submitted OTP
+ * @returns true when both are equal
+ */
+function otpMatches(expected: string | undefined, actual: unknown): boolean {
+  if (typeof expected !== 'string' || typeof actual !== 'string') return false;
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(actual, 'utf8');
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 
 @Injectable()
 export class TwoFactorAuthService {
@@ -305,7 +320,29 @@ export class TwoFactorAuthService {
       OTP_2FA_MODE,
     );
 
-    const expiresAt = addMinutes(new Date(), this.otpDurationMinutes);
+    // A new code must not reset the failure count of a code that is still
+    // live. Otherwise a caller could request a code, guess, and repeat
+    // without limit. Once the live code is blocked, wait for it to expire.
+    const now = new Date();
+    const liveFailCount =
+      userOtp?.id && userOtp.expireAt && isBefore(now, userOtp.expireAt)
+        ? (userOtp.failCount ?? 0)
+        : 0;
+    if (liveFailCount >= TFA_OTP_MAX_ATTEMPTS) {
+      this.logger.warn(
+        `2FA OTP for user ${userIdNum} is blocked until ${userOtp.expireAt.toISOString()}; not issuing a new one.`,
+      );
+      throw new HttpException(
+        {
+          message:
+            'Too many incorrect codes. Please wait before requesting a new one.',
+          retryAt: userOtp.expireAt.toISOString(),
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    const expiresAt = addMinutes(now, this.otpDurationMinutes);
     if (!userOtp || !userOtp?.id) {
       // we insert a new one
       await this.authFlowService.insertUserOtp(
@@ -323,7 +360,7 @@ export class TwoFactorAuthService {
         userIdNum,
         otp,
         false,
-        0,
+        liveFailCount,
         expiresAt,
       );
     }
@@ -489,25 +526,33 @@ export class TwoFactorAuthService {
     } else if (isBefore(userOtp.expireAt, new Date())) {
       response.verified = false;
       response.expired = true;
-    } else if (userOtp.otp === otp) {
-      response.verified = true;
     } else {
-      response.verified = false;
-      if (userOtp.failCount >= TFA_OTP_MAX_ATTEMPTS - 1) {
-        response.blocked = true;
-      } else if (!userOtp.resend) {
-        // generate resend token
-        response.resendToken = this.generateResendToken(
-          userId + '',
-          this.otp2faAudience,
-          this.otpDurationMinutes * 60,
-        );
-      }
-      // update user otp attempt
-      await this.authFlowService.updateUserOtpAttempt(
+      // Reserve the attempt atomically before comparing, so parallel
+      // requests cannot all pass the attempt check with the same count.
+      const attempts = await this.authFlowService.reserveUserOtpAttempt(
         userOtp.id,
-        userOtp.failCount + 1,
+        TFA_OTP_MAX_ATTEMPTS,
       );
+      if (attempts === null) {
+        response.verified = false;
+        response.blocked = true;
+      } else if (otpMatches(userOtp.otp, otp)) {
+        response.verified = true;
+        // a correct code does not count against the member
+        await this.authFlowService.updateUserOtpAttempt(userOtp.id, 0);
+      } else {
+        response.verified = false;
+        if (attempts >= TFA_OTP_MAX_ATTEMPTS) {
+          response.blocked = true;
+        } else if (!userOtp.resend) {
+          // generate resend token
+          response.resendToken = this.generateResendToken(
+            userId + '',
+            this.otp2faAudience,
+            this.otpDurationMinutes * 60,
+          );
+        }
+      }
     }
     return response;
   }

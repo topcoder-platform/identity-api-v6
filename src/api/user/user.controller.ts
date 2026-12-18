@@ -23,6 +23,7 @@ import {
   Inject,
   NotImplementedException,
   Res,
+  GoneException,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { UserService } from './user.service';
@@ -49,7 +50,6 @@ import {
   ApiQuery,
   ApiParam,
   ApiBody,
-  ApiHeader,
   ApiConsumes,
 } from '@nestjs/swagger'; // For Swagger documentation
 import { ValidationExceptionFilter } from '../../shared/filters/validation-exception.filter';
@@ -63,13 +63,37 @@ import { describeAccess } from '../../shared/swagger/access-description.util';
 import { setPaginationHeaders } from '../../shared/util/pagination.util';
 import { EmailChangeService } from './email-change.service';
 
+const RETIRED_ONE_TIME_TOKEN_MESSAGE =
+  'This endpoint has been retired. Sign in and use the email-change flow (POST /users/:resourceId/email-change/otp).';
+
+const PASSWORD_RESET_REQUESTED_MESSAGE =
+  'If an account matches, a password reset email has been sent.';
+
+/**
+ * Whether the caller may see secrets such as the activation code: an
+ * administrator, or a machine client (for example the Auth0 integration).
+ * The member themselves must not, because reading their own code would skip
+ * email verification.
+ * @param authUser authenticated caller
+ * @returns true for administrators and machine tokens
+ */
+function canSeeActivationCode(authUser?: AuthenticatedUser): boolean {
+  return !!authUser && (!!authUser.isAdmin || !!authUser.isMachine);
+}
+
 // Helper function to map UserModel to UserResponseDto
 /**
  * Maps a UserModel object to a UserResponseDto object.
  * @param user The UserModel object to map.
+ * @param includeActivationCode true only for admin and machine callers.
+ * Public and self-service endpoints must leave this false, because the
+ * activation code proves email ownership.
  * @returns The mapped UserResponseDto object, or null if user is undefined.
  */
-function mapUserToDto(user: any): DTOs.UserResponseDto {
+function mapUserToDto(
+  user: any,
+  includeActivationCode = false,
+): DTOs.UserResponseDto {
   if (!user) return null;
   const dto = new DTOs.UserResponseDto();
   dto.id = user.user_id.toString(); // Changed from Number(user.user_id)
@@ -137,10 +161,12 @@ function mapUserToDto(user: any): DTOs.UserResponseDto {
   // dto.profile = null,
   // dto.profiles = null,
 
-  // credential fields expected by platform-ui (activation code display)
+  // credential fields expected by platform-ui (admin activation code display)
   // Map activation_code from DB into response credential.activationCode
-  // Keep undefined if not present
-  const activationCode = user.activation_code ?? undefined;
+  // only for privileged callers. Keep undefined otherwise or if not present.
+  const activationCode = includeActivationCode
+    ? (user.activation_code ?? undefined)
+    : undefined;
   const hasPassword =
     typeof user.password === 'string' && user.password.length > 0;
   dto.credential = {
@@ -348,7 +374,8 @@ export class UserController {
   })
   @ApiResponse({
     status: HttpStatus.OK,
-    description: 'Reset token sent (simulated)',
+    description:
+      'Uniform acknowledgement; the same response is returned whether or not an account matched.',
   })
   @ApiResponse({
     status: HttpStatus.BAD_REQUEST,
@@ -366,7 +393,7 @@ export class UserController {
     @Query('handle') handle?: string,
     @Query('resetPasswordUrlPrefix') resetPasswordUrlPrefix?: string,
     @Query('source') source?: string,
-  ): Promise<{ message: string } | DTOs.UserResponseDto> {
+  ): Promise<{ message: string }> {
     this.logger.log(
       `Initiating password reset request for email: ${email}, handle: ${handle}`,
     );
@@ -376,25 +403,15 @@ export class UserController {
       );
     }
     // other validations done in service layer
-    const user = await this.authFlowService.initiatePasswordReset(
+    await this.authFlowService.initiatePasswordReset(
       email || handle,
       resetPasswordUrlPrefix,
       source,
     );
-    if (user) {
-      const userResponse = mapUserToDto(user);
-      // add profiles
-      const userId = Number(userResponse.id);
-      let profiles = await this.userProfileService.findSocialProfiles(userId);
-      if (!(Array.isArray(profiles) && profiles.length > 0)) {
-        // try SSO profiles
-        profiles =
-          await this.userProfileService.findSSOUserLoginsByUserId(userId);
-      }
-      userResponse.profiles = profiles;
-      return userResponse; // return user as in legacy java
-    }
-    return { message: 'Password reset token has been sent (simulated).' };
+    // Legacy Java returned the full user (id, name, last login, profiles and
+    // the activation code) to this anonymous endpoint. Return the same
+    // message whether or not an account matched.
+    return { message: PASSWORD_RESET_REQUESTED_MESSAGE };
   }
 
   /**
@@ -628,7 +645,7 @@ export class UserController {
     this.logger.debug(`[findUsers] auth user: ${JSON.stringify(authUser)}`);
     this.logger.log('Finding users with query:', query);
     const { users, total } = await this.userService.findUsers(query);
-    const mappedUsers = users.map(mapUserToDto);
+    const mappedUsers = users.map((u) => mapUserToDto(u, true));
     // derive page/perPage from offset/limit and set headers
     const perPage = query.limit ?? Constants.defaultPageSize;
     const page = Math.floor((query.offset ?? 0) / perPage) + 1;
@@ -702,7 +719,7 @@ export class UserController {
     );
     this.logger.log(`Finding user by ID: ${idNum}`);
     const user = await this.userService.findUserById(idNum);
-    const mappedUser = mapUserToDto(user);
+    const mappedUser = mapUserToDto(user, canSeeActivationCode(authUser));
     if (selector && selector.trim().length > 0) {
       const keys = selector.split(',');
       return CommonUtils.pick(mappedUser, keys) as DTOs.UserResponseDto;
@@ -750,7 +767,7 @@ export class UserController {
     this.checkParam(createUserDto);
     this.logger.log(`Registering new user: ${createUserDto.param.handle}`);
     const user = await this.userService.registerUser(createUserDto);
-    return mapUserToDto(user);
+    return mapUserToDto(user, true); // auth0-scoped machine client
   }
 
   /**
@@ -807,7 +824,7 @@ export class UserController {
       resourceId,
       updateUserDto,
     );
-    return mapUserToDto(user);
+    return mapUserToDto(user, canSeeActivationCode(authUser));
   }
 
   /**
@@ -1773,7 +1790,7 @@ export class UserController {
       updateHandleDto.param.handle,
       authUser,
     );
-    return mapUserToDto(updatedUser);
+    return mapUserToDto(updatedUser, true); // admin only
   }
 
   /**
@@ -1857,7 +1874,7 @@ export class UserController {
       updateEmailDto.param.email,
       authUser,
     );
-    return mapUserToDto(updatedUser);
+    return mapUserToDto(updatedUser, true); // admin only
   }
 
   /**
@@ -2030,168 +2047,47 @@ export class UserController {
   }
 
   /**
-   * Generates a one-time token for sensitive operations like email updates.
-   * This token serves as an additional security layer, requiring the user to authenticate
-   * with their password before performing actions that affect critical account information.
-   *
-   * @param tokenData - An object containing:
-   *                  - userId: The ID of the user requesting the token.
-   *                  - password: The user's current password for authentication.
-   *
-   * @returns A OneTimeTokenResponseDto containing the generated token and its expiration details.
-   *
-   * @throws BadRequestException If userId or password is missing.
-   * @throws UnauthorizedException If the provided credentials are invalid.
-   * @throws ForbiddenException If the user account is inactive or disabled.
-   * @throws NotFoundException If the specified user does not exist.
+   * Retired legacy endpoint. It accepted a numeric user id and a password
+   * with no throttling or MFA, and its token allowed an unverified email
+   * change. That made it a password oracle that led to account takeover.
+   * Members change their email through the verified `email-change` flow.
+   * @throws GoneException always
    */
-  @Post('oneTimeToken') // Form data expected as per Java UserResource
+  @Post('oneTimeToken')
   @ApiOperation({
-    summary:
-      'Request a one-time token for email update, requires user credentials.',
+    summary: 'Retired. Use the email-change flow instead.',
+    deprecated: true,
     description: describeAccess({
       summary:
-        'Generates a one-time token after validating the member password. Designed for client-side flows; no bearer token is required.',
-      jwt: 'Not required; the endpoint uses submitted credentials.',
+        'This endpoint has been removed. Use `POST /users/:resourceId/email-change/otp`, `.../email-change/verify-otp` and `.../email-change`.',
+      jwt: 'Not applicable.',
       m2m: 'Not applicable.',
     }),
   })
-  @ApiBody({
-    schema: {
-      type: 'object',
-      properties: { userId: { type: 'string' }, password: { type: 'string' } },
-    },
-  })
-  @ApiResponse({
-    status: HttpStatus.OK,
-    description: 'One-time token generated',
-    type: DTOs.OneTimeTokenResponseDto,
-  })
-  @ApiResponse({
-    status: HttpStatus.BAD_REQUEST,
-    description: 'Missing userId or password',
-  })
-  @ApiResponse({
-    status: HttpStatus.UNAUTHORIZED,
-    description: 'Invalid credentials',
-  })
-  @ApiResponse({
-    status: HttpStatus.FORBIDDEN,
-    description: 'User account not active',
-  })
-  @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'User not found' })
-  @ApiResponse({
-    status: HttpStatus.INTERNAL_SERVER_ERROR,
-    description: 'Internal server error.',
-  })
-  async getOneTimeToken(
-    @Body() tokenData: { userId: string; password?: string },
-  ): Promise<DTOs.OneTimeTokenResponseDto> {
-    this.logger.log(
-      `Requesting one-time token for user ID: ${tokenData?.userId}`,
-    );
-    if (!tokenData?.userId || !tokenData?.password) {
-      throw new BadRequestException('Both userId and password are required.');
-    }
-    const token = await this.authFlowService.generateOneTimeToken(
-      tokenData.userId,
-      tokenData.password,
-    );
-    return { token };
+  @ApiResponse({ status: HttpStatus.GONE, description: 'Endpoint retired.' })
+  getOneTimeToken(): never {
+    throw new GoneException(RETIRED_ONE_TIME_TOKEN_MESSAGE);
   }
 
   /**
-   * This endpoint is used to update email of a specified user (only) in the
-   * registration flow.
-   * A bearer token is needed in Authorization header, which is created by
-   * getOneTimeToken().
-   *  Updates a user's primary email address using a one-time token for authentication.
-   * This endpoint is part of a two-step verification process, allowing users to change
-   * their email after successfully obtaining a one-time token via `getOneTimeToken()`.
-   *
-   * @param resourceId - The ID of the user whose email is being updated.
-   * @param email - The new email address to set for the user.
-   * @param req - The HTTP request containing the one-time token in the Authorization header.
-   *
-   * @returns A success message confirming the email update.
-   *
-   * @throws BadRequestException If the email format is invalid or the token is malformed.
-   * @throws UnauthorizedException If the token is missing or invalid.
-   * @throws ForbiddenException If the token is expired, already used, or mismatched.
-   * @throws NotFoundException If the user is not found.
-   * @throws ConflictException If the new email is already associated with another account.
+   * Retired legacy endpoint that changed the primary email using a token
+   * from `oneTimeToken`, without verifying the new address.
+   * @throws GoneException always
    */
   @Post(':resourceId/email/:email')
   @ApiOperation({
-    summary: 'Update user primary email using a one-time token.',
+    summary: 'Retired. Use the email-change flow instead.',
+    deprecated: true,
     description: describeAccess({
       summary:
-        "Consumes a one-time token generated via `oneTimeToken` to update the user's primary email.",
-      jwt: 'Not supported; supply the one-time token in the Authorization header instead.',
+        'This endpoint has been removed. Use `POST /users/:resourceId/email-change/otp`, `.../email-change/verify-otp` and `.../email-change`.',
+      jwt: 'Not applicable.',
       m2m: 'Not applicable.',
     }),
   })
-  @ApiParam({ name: 'resourceId', type: 'string', description: 'User ID' })
-  @ApiParam({ name: 'email', type: 'string', description: 'New email address' })
-  @ApiHeader({
-    name: 'Authorization',
-    description: 'Bearer token (the one-time token)',
-    required: true,
-  })
-  @ApiResponse({
-    status: HttpStatus.OK,
-    description: 'Email updated successfully',
-  })
-  @ApiResponse({
-    status: HttpStatus.BAD_REQUEST,
-    description: 'Invalid input or token format',
-  })
-  @ApiResponse({
-    status: HttpStatus.UNAUTHORIZED,
-    description: 'One-time token missing or invalid',
-  })
-  @ApiResponse({
-    status: HttpStatus.FORBIDDEN,
-    description: 'Token subject mismatch or already used',
-  })
-  @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'User not found' })
-  @ApiResponse({
-    status: HttpStatus.CONFLICT,
-    description: 'New email already in use by another account',
-  })
-  @ApiResponse({
-    status: HttpStatus.GONE,
-    description: 'One-time token expired',
-  })
-  @ApiResponse({
-    status: HttpStatus.INTERNAL_SERVER_ERROR,
-    description: 'Internal server error.',
-  })
-  @HttpCode(HttpStatus.OK) // Changed from previous 204 to allow message body
-  async updateEmailWithOneTimeToken(
-    @Param('resourceId') resourceId: string,
-    @Param('email') email: string,
-    @Req() req: Request,
-  ): Promise<{ message: string }> {
-    this.logger.log(
-      `Updating email for user ${resourceId} to ${email} using one-time token.`,
-    );
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.toLowerCase().startsWith('bearer ')) {
-      throw new UnauthorizedException(
-        'Bearer one-time token is required in Authorization header.',
-      );
-    }
-    const token = authHeader.split(' ')[1];
-    if (!token) {
-      throw new UnauthorizedException('One-time token is missing.');
-    }
-    await this.authFlowService.updateEmailWithOneTimeToken(
-      resourceId,
-      email,
-      token,
-    );
-    return { message: 'Email updated successfully.' };
+  @ApiResponse({ status: HttpStatus.GONE, description: 'Endpoint retired.' })
+  updateEmailWithOneTimeToken(): never {
+    throw new GoneException(RETIRED_ONE_TIME_TOKEN_MESSAGE);
   }
 
   /**
@@ -2265,7 +2161,7 @@ export class UserController {
       authUser,
       comment,
     );
-    return mapUserToDto(updatedUser);
+    return mapUserToDto(updatedUser, true); // admin only
   }
 
   // --- Roles ---
