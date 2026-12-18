@@ -13,6 +13,8 @@ import { PRISMA_CLIENT } from '../../shared/prisma/prisma.module';
 import { EmailChangeService } from './email-change.service';
 import { UserService } from './user.service';
 import { ValidationService } from './validation.service';
+import { AccountRateLimitService } from '../../shared/rate-limit/account-rate-limit.service';
+import { fakeAccountRateLimit } from '../../shared/rate-limit/fake-account-rate-limit.testing-spec';
 
 describe('EmailChangeService', () => {
   let service: EmailChangeService;
@@ -79,6 +81,7 @@ describe('EmailChangeService', () => {
         { provide: PRISMA_CLIENT, useValue: prismaClient },
         { provide: UserService, useValue: userService },
         { provide: ValidationService, useValue: validationService },
+        { provide: AccountRateLimitService, useValue: fakeAccountRateLimit() },
       ],
     }).compile();
 
@@ -160,6 +163,39 @@ describe('EmailChangeService', () => {
       status: HttpStatus.TOO_MANY_REQUESTS,
     });
     expect(eventService.postDirectBusMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('caps ownership codes per account per hour, even after expiry', async () => {
+    for (let i = 0; i < 5; i++) {
+      cache.clear(); // the previous code expired
+      await service.sendCurrentEmailOtp('2');
+    }
+    cache.clear();
+    await expect(service.sendCurrentEmailOtp('2')).rejects.toMatchObject({
+      status: HttpStatus.TOO_MANY_REQUESTS,
+    });
+    expect(eventService.postDirectBusMessage).toHaveBeenCalledTimes(5);
+  });
+
+  it('caps wrong ownership codes per account across codes', async () => {
+    // two codes, each used up by five wrong guesses
+    for (let round = 0; round < 2; round++) {
+      cache.clear();
+      await service.sendCurrentEmailOtp('2');
+      for (let i = 0; i < 5; i++) {
+        await expect(
+          service.verifyCurrentEmailOtp('2', '999999'),
+        ).rejects.toThrow(BadRequestException);
+      }
+    }
+    // a new code is refused even when correct
+    cache.clear();
+    eventService.postDirectBusMessage.mockClear();
+    await service.sendCurrentEmailOtp('2');
+    const otp = eventService.postDirectBusMessage.mock.calls[0][1].data.otp;
+    await expect(service.verifyCurrentEmailOtp('2', otp)).rejects.toMatchObject(
+      { status: HttpStatus.TOO_MANY_REQUESTS },
+    );
   });
 
   it('rejects validation if the primary email changed while pending', async () => {
