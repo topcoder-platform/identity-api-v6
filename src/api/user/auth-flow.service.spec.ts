@@ -32,6 +32,8 @@ import * as jwt from 'jsonwebtoken';
 import { randomUUID as uuidv4 } from 'node:crypto';
 import { ValidationService } from './validation.service';
 import { MemberPrismaService } from '../../shared/member-prisma/member-prisma.service';
+import { AccountRateLimitService } from '../../shared/rate-limit/account-rate-limit.service';
+import { fakeAccountRateLimit } from '../../shared/rate-limit/fake-account-rate-limit.testing-spec';
 
 // Constants from AuthFlowService
 const OTP_ACTIVATION_JWT_AUDIENCE = 'emailactivation';
@@ -235,6 +237,7 @@ describe('AuthFlowService', () => {
         { provide: RoleService, useValue: mockRoleService },
         { provide: ValidationService, useValue: mockValidationService },
         { provide: MemberPrismaService, useValue: mockMemberPrisma },
+        { provide: AccountRateLimitService, useValue: fakeAccountRateLimit() },
       ],
     })
       .setLogger(nullLogger)
@@ -272,6 +275,7 @@ describe('AuthFlowService', () => {
             roleService,
             mockValidationService as any,
             mockMemberPrisma as any,
+            fakeAccountRateLimit() as any,
           ),
       ).toThrow('JWT_SECRET environment variable not set');
     });
@@ -291,6 +295,7 @@ describe('AuthFlowService', () => {
             roleService,
             mockValidationService as any,
             mockMemberPrisma as any,
+            fakeAccountRateLimit() as any,
           ),
       );
     });
