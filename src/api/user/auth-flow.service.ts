@@ -43,6 +43,10 @@ import { MemberPrismaService } from '../../shared/member-prisma/member-prisma.se
 import { MemberStatus as MemberDbStatus } from '../../../prisma/member/generated/member';
 import { ValidationService } from './validation.service';
 import { CommonUtils } from '../../shared/util/common.utils';
+import {
+  ACCOUNT_LIMITS,
+  AccountRateLimitService,
+} from '../../shared/rate-limit/account-rate-limit.service';
 
 const OTP_ACTIVATION_JWT_AUDIENCE = 'emailactivation';
 const PASSWORD_RESET_TOKEN_CACHE_PREFIX = 'ap:identity:reset-tokens:'; // same as v3 java
@@ -99,6 +103,7 @@ export class AuthFlowService {
     private readonly roleService: RoleService,
     private readonly validationService: ValidationService,
     private readonly memberPrisma: MemberPrismaService,
+    private readonly accountRateLimit: AccountRateLimitService,
   ) {
     this.authDomain = this.configService.get<string>('AUTH_DOMAIN');
     this.jwtSecret = this.configService.get<string>('JWT_SECRET')!;
@@ -419,6 +424,19 @@ export class AuthFlowService {
       // was already sent is still valid.
       this.logger.warn(
         `Password reset token already issued for user ${user.user_id.toNumber()}; not issuing another.`,
+      );
+      return;
+    }
+
+    const issueLimit = await this.accountRateLimit.consume(
+      ACCOUNT_LIMITS.resetTokenIssue,
+      user.user_id.toNumber(),
+    );
+    if (!issueLimit.allowed) {
+      // Same quiet response as every other case, so the limit does not
+      // reveal that the account exists.
+      this.logger.warn(
+        `Password reset limit reached for user ${user.user_id.toNumber()}; no email sent.`,
       );
       return;
     }
@@ -1291,37 +1309,6 @@ export class AuthFlowService {
   }
 
   /**
-   * Atomically records one OTP attempt, but only while the row is under the
-   * attempt limit. Doing the check and the increment in one statement stops
-   * parallel guesses from all passing the limit check.
-   * @param id OTP row id
-   * @param maxAttempts attempt limit
-   * @returns the new attempt count, or null when the limit was already reached
-   * @throws InternalServerErrorException When the update fails
-   */
-  async reserveUserOtpAttempt(
-    id: number,
-    maxAttempts: number,
-  ): Promise<number | null> {
-    try {
-      const rows = await this.prismaClient.$queryRaw<{ fail_count: number }[]>`
-        UPDATE identity.user_otp_email
-           SET fail_count = fail_count + 1
-         WHERE id = ${id} AND fail_count < ${maxAttempts}
-     RETURNING fail_count`;
-      return rows.length > 0 ? Number(rows[0].fail_count) : null;
-    } catch (error) {
-      this.logger.error(
-        `Error reserving user otp attempt: ${error.message}`,
-        error.stack,
-      );
-      throw new InternalServerErrorException(
-        "Error updating 'user otp email' fail count",
-      );
-    }
-  }
-
-  /**
    * Update user OTP attempts
    * @param id OTP ID
    * @param failCount New fail count
@@ -1387,6 +1374,17 @@ export class AuthFlowService {
     if (!storedTokenHash) {
       throw new BadRequestException(PASSWORD_RESET_INVALID_TOKEN_MESSAGE);
     }
+    // Wrong guesses are also capped per account across tokens, so asking for
+    // a new token does not reset the budget.
+    const failureBudget = await this.accountRateLimit.peek(
+      ACCOUNT_LIMITS.resetTokenFailure,
+      userIdNum,
+    );
+    if (!failureBudget.allowed) {
+      await this.cacheManager.del(resetTokenCacheKey);
+      await this.cacheManager.del(attemptsCacheKey);
+      throw new BadRequestException(PASSWORD_RESET_INVALID_TOKEN_MESSAGE);
+    }
     if (
       !digestsMatch(
         storedTokenHash,
@@ -1395,7 +1393,11 @@ export class AuthFlowService {
     ) {
       const attempts =
         ((await this.cacheManager.get<number>(attemptsCacheKey)) ?? 0) + 1;
-      if (attempts >= PASSWORD_RESET_MAX_ATTEMPTS) {
+      const accountFailures = await this.accountRateLimit.consume(
+        ACCOUNT_LIMITS.resetTokenFailure,
+        userIdNum,
+      );
+      if (attempts >= PASSWORD_RESET_MAX_ATTEMPTS || !accountFailures.allowed) {
         this.logger.warn(
           `Password reset token for user ${userIdNum} invalidated after ${attempts} wrong attempts.`,
         );

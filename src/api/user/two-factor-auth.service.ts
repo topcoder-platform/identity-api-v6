@@ -1,4 +1,3 @@
-import { verifySignedJwt } from 'tc-core-library-js';
 import {
   Injectable,
   Inject,
@@ -6,10 +5,6 @@ import {
   InternalServerErrorException,
   NotFoundException,
   BadRequestException,
-  GoneException,
-  ForbiddenException,
-  HttpException,
-  HttpStatus,
 } from '@nestjs/common';
 import { PRISMA_CLIENT } from '../../shared/prisma/prisma.module';
 import { Prisma, PrismaClient } from '@prisma/client';
@@ -22,37 +17,15 @@ import { AuthenticatedUser } from '../../core/auth/jwt.strategy';
 import * as DTOs from '../../dto/user/user.dto';
 import { SlackService } from '../../shared/slack/slack.service';
 import { AuthFlowService } from './auth-flow.service'; // For OTP completion
-import * as jwt from 'jsonwebtoken';
 import { RoleService } from '../role/role.service';
-import { addMinutes, isBefore } from 'date-fns';
-import { randomInt, timingSafeEqual } from 'node:crypto';
 
-export const TFA_OTP_CACHE_PREFIX_KEY = 'USER_2FA_OTP';
-export const TFA_OTP_RESEND_TOKEN_CACHE_PREFIX_KEY = 'USER_2FA_RESEND_OTP';
-export const TFA_OTP_EXPIRY_SECONDS = 5 * 60; // 5 minutes
-export const TFA_RESEND_TOKEN_EXPIRY_SECONDS = 10 * 60; // 10 minutes
-export const TFA_OTP_MAX_ATTEMPTS = 3; // only 3 as per legacy Java code
-export const OTP_2FA_MODE = 2;
-
-/**
- * Constant-time comparison of a stored OTP with a submitted one.
- * @param expected stored OTP
- * @param actual submitted OTP
- * @returns true when both are equal
- */
-function otpMatches(expected: string | undefined, actual: unknown): boolean {
-  if (typeof expected !== 'string' || typeof actual !== 'string') return false;
-  const a = Buffer.from(expected, 'utf8');
-  const b = Buffer.from(actual, 'utf8');
-  return a.length === b.length && timingSafeEqual(a, b);
-}
+// 2FA itself is handled by Auth0. This service only reads and (for admins)
+// updates the stored MFA/DICE flags. The identity-api OTP login flow
+// (sendOtp/checkOtp/resendOtpEmail) was retired on 2026-12-18.
 
 @Injectable()
 export class TwoFactorAuthService {
   private readonly logger = new Logger(TwoFactorAuthService.name);
-  private readonly otpDurationMinutes: number;
-  private readonly resendTokenSecret: string;
-  private readonly otp2faAudience: string = '2faemail'; // As per Java UserResource
 
   constructor(
     @Inject(PRISMA_CLIENT)
@@ -64,28 +37,7 @@ export class TwoFactorAuthService {
     private readonly slackService: SlackService,
     private readonly authFlowService: AuthFlowService, // Injected for login completion
     private readonly roleService: RoleService,
-  ) {
-    this.otpDurationMinutes = parseInt(
-      this.configService.get<string>('AUTH_OTP_DURATION', '10'),
-      10,
-    );
-    this.resendTokenSecret = this.configService.get<string>('JWT_SECRET'); // Re-use main JWT secret or define a new one
-    if (!this.resendTokenSecret) {
-      this.logger.error('JWT_SECRET for 2FA resend tokens is not configured!');
-      throw new InternalServerErrorException(
-        '2FA service is not properly configured.',
-      );
-    }
-  }
-
-  private generateNumericOtp(length: number = 6): string {
-    let otp = '';
-    const digits = '0123456789';
-    for (let i = 0; i < length; i++) {
-      otp += digits.charAt(randomInt(digits.length));
-    }
-    return otp;
-  }
+  ) {}
 
   async getUser2faStatus(
     userIdString: string,
@@ -285,275 +237,5 @@ export class TwoFactorAuthService {
       mfaEnabled: user2fa.mfa_enabled,
       diceEnabled: user2fa.dice_enabled,
     };
-  }
-
-  /**
-   * Send OTP for 2FA.
-   * @param userIdString The user ID
-   * @returns the resend token
-   */
-  async sendOtpFor2fa(userIdString: string): Promise<{ resendToken: string }> {
-    this.logger.log(`Generating and sending 2FA OTP to user: ${userIdString}`);
-    const userIdNum = parseInt(userIdString, 10);
-    if (isNaN(userIdNum)) {
-      throw new BadRequestException('Invalid user ID format.');
-    }
-
-    const user = await this.prismaClient.user.findUnique({
-      where: { user_id: userIdNum },
-      select: { handle: true },
-    });
-
-    if (!user) {
-      throw new NotFoundException('User does not exist');
-    }
-
-    const otp = this.generateNumericOtp();
-    const resendToken = this.generateResendToken(
-      userIdString,
-      this.otp2faAudience,
-      this.otpDurationMinutes * 60,
-    );
-
-    const userOtp = await this.authFlowService.findUserOtpEmailByUserId(
-      userIdNum,
-      OTP_2FA_MODE,
-    );
-
-    // A new code must not reset the failure count of a code that is still
-    // live. Otherwise a caller could request a code, guess, and repeat
-    // without limit. Once the live code is blocked, wait for it to expire.
-    const now = new Date();
-    const liveFailCount =
-      userOtp?.id && userOtp.expireAt && isBefore(now, userOtp.expireAt)
-        ? (userOtp.failCount ?? 0)
-        : 0;
-    if (liveFailCount >= TFA_OTP_MAX_ATTEMPTS) {
-      this.logger.warn(
-        `2FA OTP for user ${userIdNum} is blocked until ${userOtp.expireAt.toISOString()}; not issuing a new one.`,
-      );
-      throw new HttpException(
-        {
-          message:
-            'Too many incorrect codes. Please wait before requesting a new one.',
-          retryAt: userOtp.expireAt.toISOString(),
-        },
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
-
-    const expiresAt = addMinutes(now, this.otpDurationMinutes);
-    if (!userOtp || !userOtp?.id) {
-      // we insert a new one
-      await this.authFlowService.insertUserOtp(
-        userIdNum,
-        OTP_2FA_MODE,
-        otp,
-        false,
-        0,
-        expiresAt,
-      );
-    } else {
-      // update existing otp
-      await this.authFlowService.updateUserOtp(
-        userOtp.id,
-        userIdNum,
-        otp,
-        false,
-        liveFailCount,
-        expiresAt,
-      );
-    }
-    // we are sure at this point that email exists
-    // send email event
-    await this.send2faCodeEmailEvent(
-      user.handle,
-      otp,
-      userOtp.email,
-      this.otpDurationMinutes,
-    );
-
-    return { resendToken: resendToken };
-  }
-
-  private async send2faCodeEmailEvent(
-    handle: string,
-    otp: string,
-    email: string,
-    duration: number,
-  ) {
-    const domain =
-      this.configService.get<string>('APP_DOMAIN') || 'topcoder-dev.com';
-    const fromEmail = `Topcoder <noreply@${domain}>`;
-    // Use the specific template ID for resending activation emails
-    const sendgridTemplateId = this.configService.get<string>(
-      'SENDGRID_RESEND_ACTIVATION_EMAIL_TEMPLATE_ID',
-    );
-    try {
-      await this.eventService.postDirectBusMessage('external.action.email', {
-        data: {
-          handle: handle,
-          code: otp,
-          duration: duration,
-        },
-        from: { email: fromEmail },
-        version: 'v6',
-        sendgrid_template_id: sendgridTemplateId,
-        recipients: [email], // The original email used for registration
-      });
-      this.logger.log(
-        `Published 'external.action.email' event for user ${handle}`,
-      );
-    } catch (eventError) {
-      this.logger.error(
-        `Failed to publish 2FA OTP email event for user ${handle}: ${eventError.message}`,
-        eventError.stack,
-      );
-    }
-  }
-
-  private generateResendToken(
-    userId: string,
-    aud: string,
-    expiryInSecods: number,
-  ) {
-    const payload = { aud: aud, userId: userId };
-    const resendToken = jwt.sign(payload, this.resendTokenSecret, {
-      expiresIn: `${expiryInSecods}s`,
-    });
-    return resendToken;
-  }
-
-  private verifyResendToken(userId: string, aud: string, token: string) {
-    let decodedJwtPayload: jwt.JwtPayload;
-    try {
-      decodedJwtPayload = verifySignedJwt(token, this.resendTokenSecret, {
-        audience: aud,
-        userId: userId,
-      }) as jwt.JwtPayload;
-      console.log('Decoded JWT:' + JSON.stringify(decodedJwtPayload));
-      // FIXME fix verification of userId
-      // if (decodedJwtPayload.sub !== userId.toString()) {
-      //   throw new ForbiddenException('Invalid resend token: User ID mismatch.');
-      // }
-    } catch (error) {
-      this.logger.warn(
-        `Resend activation token validation failed for user ID ${userId}: ${error.message}`,
-      );
-      if (error instanceof jwt.TokenExpiredError) {
-        throw new GoneException('Resend token has expired.');
-      }
-      throw new ForbiddenException('Invalid or expired resend token.');
-    }
-  }
-
-  async resendOtpEmailFor2fa(
-    userId: number,
-    resendToken: string,
-  ): Promise<string> {
-    this.logger.log('Attempting to resend 2FA OTP email.');
-
-    // verify resend token
-    this.verifyResendToken(userId + '', this.otp2faAudience, resendToken);
-
-    const userOtp = await this.authFlowService.findUserOtpEmailByUserId(
-      userId,
-      OTP_2FA_MODE,
-    );
-
-    if (!userOtp) {
-      throw new NotFoundException('User does not exist'); // just like in UserResource.java line 1057
-    }
-    if (!userOtp.id) {
-      throw new NotFoundException('No otp found');
-    }
-    if (userOtp.resend) {
-      throw new BadRequestException('Otp already resent');
-    }
-    if (isBefore(userOtp.expireAt, new Date())) {
-      throw new BadRequestException('Password expired');
-    }
-    if (userOtp.failCount >= TFA_OTP_MAX_ATTEMPTS) {
-      throw new BadRequestException('Too many attempts');
-    }
-    // update user OTP resend
-    await this.authFlowService.updateUserOtpResend(
-      userOtp.id,
-      addMinutes(new Date(), this.otpDurationMinutes),
-      true,
-    );
-    // we are sure email exists at this point
-    await this.send2faCodeEmailEvent(
-      userOtp.handle,
-      userOtp.otp,
-      userOtp.email,
-      this.otpDurationMinutes,
-    );
-
-    return 'SUCCESS';
-  }
-
-  /**
-   * Checks the OTP for 2FA and returns the result.
-   * @param userId User ID
-   * @param otp Current OTP to verify
-   * @returns response of verification
-   * @throws NotFoundException when user or otp not found
-   * @throws InternalServerErrorException when other errors occur
-   */
-  async checkOtp(
-    userId: number,
-    otp: string,
-  ): Promise<DTOs.UserOtpResponseDto> {
-    this.logger.log(`Verifying otp for user: ${userId}`);
-    const userOtp = await this.authFlowService.findUserOtpByUserId(
-      userId,
-      OTP_2FA_MODE,
-    );
-
-    if (!userOtp) {
-      throw new NotFoundException('User does not exist');
-    }
-    if (!userOtp.id) {
-      throw new NotFoundException('No otp found');
-    }
-
-    // build the response
-    const response: DTOs.UserOtpResponseDto = {};
-    if (userOtp.failCount >= TFA_OTP_MAX_ATTEMPTS) {
-      response.verified = false;
-      response.blocked = true;
-    } else if (isBefore(userOtp.expireAt, new Date())) {
-      response.verified = false;
-      response.expired = true;
-    } else {
-      // Reserve the attempt atomically before comparing, so parallel
-      // requests cannot all pass the attempt check with the same count.
-      const attempts = await this.authFlowService.reserveUserOtpAttempt(
-        userOtp.id,
-        TFA_OTP_MAX_ATTEMPTS,
-      );
-      if (attempts === null) {
-        response.verified = false;
-        response.blocked = true;
-      } else if (otpMatches(userOtp.otp, otp)) {
-        response.verified = true;
-        // a correct code does not count against the member
-        await this.authFlowService.updateUserOtpAttempt(userOtp.id, 0);
-      } else {
-        response.verified = false;
-        if (attempts >= TFA_OTP_MAX_ATTEMPTS) {
-          response.blocked = true;
-        } else if (!userOtp.resend) {
-          // generate resend token
-          response.resendToken = this.generateResendToken(
-            userId + '',
-            this.otp2faAudience,
-            this.otpDurationMinutes * 60,
-          );
-        }
-      }
-    }
-    return response;
   }
 }
