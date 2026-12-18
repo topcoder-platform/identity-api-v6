@@ -17,6 +17,7 @@ import {
   UnauthorizedException,
   InternalServerErrorException,
   NotImplementedException,
+  GoneException,
 } from '@nestjs/common';
 import { AuthenticatedUser } from '../../core/auth/jwt.strategy';
 import * as DTOs from '../../dto/user/user.dto';
@@ -63,8 +64,6 @@ const mockAuthFlowService = {
   resetPassword: jest.fn(),
   activateUser: jest.fn(),
   requestResendActivation: jest.fn(),
-  generateOneTimeToken: jest.fn(),
-  updateEmailWithOneTimeToken: jest.fn(),
 };
 
 const mockTwoFactorAuthService = {
@@ -312,7 +311,9 @@ describe('UserController', () => {
         'test@example.com',
         'http://localhost/reset',
       );
-      expect(result.message).toContain('Password reset token has been sent');
+      expect(result).toEqual({
+        message: 'If an account matches, a password reset email has been sent.',
+      });
     });
 
     it('should throw BadRequestException if no email or handle provided', async () => {
@@ -1090,40 +1091,15 @@ describe('UserController', () => {
     });
   });
 
-  describe('getOneTimeToken', () => {
-    it('should get a one-time token successfully', async () => {
-      const tokenData = { userId: '2', password: 'password123' };
-      mockAuthFlowService.generateOneTimeToken.mockResolvedValue('ott123xyz');
-      const result = await controller.getOneTimeToken(tokenData);
-      expect(result.token).toBe('ott123xyz');
+  describe('retired one-time token endpoints', () => {
+    it('getOneTimeToken returns 410 Gone', () => {
+      expect(() => controller.getOneTimeToken()).toThrow(GoneException);
     });
-    it('should throw BadRequestException if userId or password missing', async () => {
-      await expect(
-        controller.getOneTimeToken({ userId: '2' } as any),
-      ).rejects.toThrow(BadRequestException);
-    });
-  });
 
-  describe('updateEmailWithOneTimeToken', () => {
-    it('should update email using one-time token', async () => {
-      const mockReq = createMockRequest(undefined, {
-        authorization: 'Bearer ott123xyz',
-      });
-      mockAuthFlowService.updateEmailWithOneTimeToken.mockResolvedValue(
-        undefined,
+    it('updateEmailWithOneTimeToken returns 410 Gone', () => {
+      expect(() => controller.updateEmailWithOneTimeToken()).toThrow(
+        GoneException,
       );
-      const result = await controller.updateEmailWithOneTimeToken(
-        '2',
-        'new@example.com',
-        mockReq,
-      );
-      expect(result.message).toContain('Email updated successfully');
-    });
-    it('should throw UnauthorizedException if token is missing', async () => {
-      const mockReq = createMockRequest(undefined, {});
-      await expect(
-        controller.updateEmailWithOneTimeToken('2', 'new@example.com', mockReq),
-      ).rejects.toThrow(UnauthorizedException);
     });
   });
 
