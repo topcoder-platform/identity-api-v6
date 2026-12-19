@@ -57,11 +57,9 @@ const mockUserProfileService = {
 };
 
 const mockAuthFlowService = {
-  initiatePasswordReset: jest.fn(),
   authenticateForAuth0: jest.fn(),
   getUserProfileForAuth0: jest.fn(),
   changePasswordFromAuth0: jest.fn(),
-  resetPassword: jest.fn(),
   activateUser: jest.fn(),
   requestResendActivation: jest.fn(),
 };
@@ -296,27 +294,13 @@ describe('UserController', () => {
   });
 
   // --- Public Endpoints ---
-  describe('getResetToken', () => {
-    it('should initiate password reset with email', async () => {
-      mockAuthFlowService.initiatePasswordReset.mockResolvedValue(undefined);
-      const result = await controller.getResetToken(
-        'test@example.com',
-        undefined,
-        'http://localhost/reset',
-      );
-      expect(mockAuthFlowService.initiatePasswordReset).toHaveBeenCalledWith(
-        'test@example.com',
-        'http://localhost/reset',
-      );
-      expect(result).toEqual({
-        message: 'If an account matches, a password reset email has been sent.',
-      });
+  describe('retired password reset endpoints (resets are handled by Auth0)', () => {
+    it('getResetToken returns 410 Gone', () => {
+      expect(() => controller.getResetToken()).toThrow(GoneException);
     });
 
-    it('should throw BadRequestException if no email or handle provided', async () => {
-      await expect(
-        controller.getResetToken(undefined, undefined),
-      ).rejects.toThrow(BadRequestException);
+    it('resetPassword returns 410 Gone', () => {
+      expect(() => controller.resetPassword()).toThrow(GoneException);
     });
   });
 

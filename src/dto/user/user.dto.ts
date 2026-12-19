@@ -289,14 +289,6 @@ export class CreateUpdateSSOBodyDto {
   param: UserProfileDto; // Uses UserProfile directly in param
 }
 
-// PUT /users/resetPassword
-export class ResetPasswordBodyDto {
-  @IsDefined()
-  @ValidateNested()
-  @Type(() => UserParamBaseDto) // Contains credential.resetToken and credential.password
-  param: UserParamBaseDto;
-}
-
 // --- 2FA / OTP DTOs (Moved UserOtpDto earlier) ---
 
 export class UserOtpDto {

@@ -70,8 +70,8 @@ const RETIRED_ONE_TIME_TOKEN_MESSAGE =
 const RETIRED_2FA_MESSAGE =
   'This endpoint has been retired. Two-factor authentication is handled by Auth0.';
 
-const PASSWORD_RESET_REQUESTED_MESSAGE =
-  'If an account matches, a password reset email has been sent.';
+const RETIRED_PASSWORD_RESET_MESSAGE =
+  'This endpoint has been retired. Password resets are handled by Auth0 ("Forgot password" on the login page).';
 
 /**
  * Whether the caller may see secrets such as the activation code: an
@@ -343,79 +343,25 @@ export class UserController {
   // --- Public Endpoints (No Auth Required) ---
 
   /**
-   * Generates a password reset token and sends it via email (simulated).
-   * @param email The user's email address.
-   * @param handle The user's handle.
-   * @param resetPasswordUrlPrefix The base URL for the reset link.
-   * @returns A message indicating the token was sent.
-   * @throws BadRequestException if email or handle is missing.
+   * Retired legacy endpoint that issued an identity-api password reset token.
+   * Password resets are handled by Auth0's "Forgot password" flow, which calls
+   * `POST /users/changePassword` once the member has chosen a new password.
+   * @throws GoneException always
    */
   @Get('resetToken')
   @ApiOperation({
-    summary:
-      'Generates a password reset token and sends it via email (Simulated)',
+    summary: 'Retired. Password resets are handled by Auth0.',
+    deprecated: true,
     description: describeAccess({
       summary:
-        'Provides a reset token for password recovery workflows. Authentication is not required; the caller must supply an email or handle.',
-      jwt: 'Not required (public endpoint).',
+        'This endpoint has been removed. Use the Auth0 "Forgot password" flow on the login page.',
+      jwt: 'Not applicable.',
       m2m: 'Not applicable.',
     }),
   })
-  @ApiQuery({ name: 'email', required: false, type: String })
-  @ApiQuery({ name: 'handle', required: false, type: String })
-  @ApiQuery({
-    name: 'resetPasswordUrlPrefix',
-    required: false,
-    type: String,
-    description:
-      'Base URL for the reset link, e.g., http://localhost:3001/reset?token=',
-  })
-  @ApiQuery({
-    name: 'source',
-    required: false,
-    type: String,
-    description: 'Where request came from',
-  })
-  @ApiResponse({
-    status: HttpStatus.OK,
-    description:
-      'Uniform acknowledgement; the same response is returned whether or not an account matched.',
-  })
-  @ApiResponse({
-    status: HttpStatus.BAD_REQUEST,
-    description: 'Email or handle is required, or invalid input',
-  })
-  @ApiResponse({ status: HttpStatus.FORBIDDEN, description: 'Forbidden.' })
-  @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'User not found' })
-  @ApiResponse({ status: HttpStatus.CONFLICT, description: 'Conflict.' })
-  @ApiResponse({
-    status: HttpStatus.INTERNAL_SERVER_ERROR,
-    description: 'Internal server error.',
-  })
-  async getResetToken(
-    @Query('email') email?: string,
-    @Query('handle') handle?: string,
-    @Query('resetPasswordUrlPrefix') resetPasswordUrlPrefix?: string,
-    @Query('source') source?: string,
-  ): Promise<{ message: string }> {
-    this.logger.log(
-      `Initiating password reset request for email: ${email}, handle: ${handle}`,
-    );
-    if (!email && !handle) {
-      throw new BadRequestException(
-        'Either email or handle query param is required.',
-      );
-    }
-    // other validations done in service layer
-    await this.authFlowService.initiatePasswordReset(
-      email || handle,
-      resetPasswordUrlPrefix,
-      source,
-    );
-    // Legacy Java returned the full user (id, name, last login, profiles and
-    // the activation code) to this anonymous endpoint. Return the same
-    // message whether or not an account matched.
-    return { message: PASSWORD_RESET_REQUESTED_MESSAGE };
+  @ApiResponse({ status: HttpStatus.GONE, description: 'Endpoint retired.' })
+  getResetToken(): never {
+    throw new GoneException(RETIRED_PASSWORD_RESET_MESSAGE);
   }
 
   /**
@@ -2454,49 +2400,25 @@ export class UserController {
   }
 
   /**
-   * Resets a user's password using a reset token.
-   * This endpoint allows users to set a new password after verifying their identity through a reset token,
-   * typically sent via email during the password recovery process.
-   * @param passUserDto The passwod reset data transfer object.
-   * @returns user details
-   * @throws BadRequestException If the input is invalid (e.g., missing userId, token, or new password).
-   * @throws NotFoundException If the user associated with the ID is not found.
-   * @throws UnauthorizedException If the reset token is invalid or expired.
-   * @throws InternalServerErrorException For any other server-side errors.
+   * Retired legacy endpoint that completed an identity-api password reset.
+   * Password resets are handled by Auth0's "Forgot password" flow, which calls
+   * `POST /users/changePassword` once the member has chosen a new password.
+   * @throws GoneException always
    */
   @Put('resetPassword')
   @ApiOperation({
-    summary: 'Resets user password',
+    summary: 'Retired. Password resets are handled by Auth0.',
+    deprecated: true,
     description: describeAccess({
       summary:
-        'Completes the password reset flow using an emailed reset token and new password.',
-      jwt: 'Not required; the reset token in the payload authorizes the operation.',
+        'This endpoint has been removed. Use the Auth0 "Forgot password" flow on the login page.',
+      jwt: 'Not applicable.',
       m2m: 'Not applicable.',
     }),
   })
-  @ApiBody({ type: DTOs.ResetPasswordBodyDto })
-  @ApiResponse({
-    status: HttpStatus.OK,
-    description: 'Password reset successfully',
-    type: DTOs.UserResponseDto,
-  })
-  @ApiResponse({ status: HttpStatus.BAD_REQUEST, description: 'Invalid input' })
-  @ApiResponse({
-    status: HttpStatus.NOT_FOUND,
-    description: 'User not found',
-  })
-  @ApiResponse({
-    status: HttpStatus.INTERNAL_SERVER_ERROR,
-    description: 'Internal server error.',
-  })
-  @HttpCode(HttpStatus.OK)
-  async resetPassword(
-    @Body() passUserDto: DTOs.ResetPasswordBodyDto,
-  ): Promise<DTOs.UserResponseDto> {
-    this.checkParam(passUserDto);
-    this.logger.log(`Resetting password for: ${passUserDto.param.handle}`);
-    const user = await this.authFlowService.resetPassword(passUserDto);
-    return mapUserToDto(user);
+  @ApiResponse({ status: HttpStatus.GONE, description: 'Endpoint retired.' })
+  resetPassword(): never {
+    throw new GoneException(RETIRED_PASSWORD_RESET_MESSAGE);
   }
 
   @Post('resendEmail')

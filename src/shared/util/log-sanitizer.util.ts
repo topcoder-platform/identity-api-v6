@@ -24,11 +24,16 @@ function isSensitiveKey(key: string): boolean {
 
 /**
  * Query parameter names that carry one-time secrets in URLs, for example
- * `GET /users/email-change/verify?code=` and the legacy `?token=` alias.
+ * `GET /users/email-change/verify?code=`, the legacy `?token=` alias and
+ * Auth0 password-reset `?ticket=` values pasted into API calls.
  */
 function isSensitiveQueryKey(key: string): boolean {
   const normalizedKey = normalizeKey(key);
-  return normalizedKey === 'code' || isSensitiveKey(key);
+  return (
+    normalizedKey === 'code' ||
+    normalizedKey === 'ticket' ||
+    isSensitiveKey(key)
+  );
 }
 
 function sanitizeValue(value: unknown, seen: WeakSet<object>): unknown {

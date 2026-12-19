@@ -36,6 +36,12 @@ describe('log sanitizer', () => {
     );
   });
 
+  it('redacts Auth0 reset tickets', () => {
+    expect(
+      sanitizeUrlForLogging('/v6/users/resetPassword?ticket=Bq7dF1Xq&x=1'),
+    ).toBe('/v6/users/resetPassword?ticket=[REDACTED]&x=1');
+  });
+
   it('leaves URLs without secrets unchanged', () => {
     expect(sanitizeUrlForLogging('/v6/users/resetToken?handle=bob')).toBe(
       '/v6/users/resetToken?handle=bob',

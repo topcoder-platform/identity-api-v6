@@ -1,9 +1,7 @@
 import { verifySignedJwt } from 'tc-core-library-js';
 import { Injectable, Inject, Logger } from '@nestjs/common';
-import { addSeconds } from 'date-fns';
-import { format } from 'date-fns-tz';
 import { PRISMA_CLIENT } from '../../shared/prisma/prisma.module';
-import { Prisma, PrismaClient, user as UserModel } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import { Cache } from 'cache-manager'; // Import Cache type
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { ConfigService } from '@nestjs/config';
@@ -11,11 +9,7 @@ import * as jwt from 'jsonwebtoken';
 import { UserService } from './user.service';
 import { EventService } from '../../shared/event/event.service';
 import { RoleService } from '../role/role.service';
-import {
-  ActivateUserBodyDto,
-  ResetPasswordBodyDto,
-  UserOtpDto,
-} from '../../dto/user/user.dto';
+import { ActivateUserBodyDto, UserOtpDto } from '../../dto/user/user.dto';
 import {
   BadRequestException,
   ForbiddenException,
@@ -36,61 +30,20 @@ import {
   nextActivationSend,
   activationAttemptRetry,
 } from './activation-code';
-import { createHash, timingSafeEqual } from 'node:crypto';
 import { Constants } from '../../core/constant/constants';
 import { MemberStatus } from '../../dto/member/member.status.enum';
 import { MemberPrismaService } from '../../shared/member-prisma/member-prisma.service';
 import { MemberStatus as MemberDbStatus } from '../../../prisma/member/generated/member';
 import { ValidationService } from './validation.service';
-import { CommonUtils } from '../../shared/util/common.utils';
-import {
-  ACCOUNT_LIMITS,
-  AccountRateLimitService,
-} from '../../shared/rate-limit/account-rate-limit.service';
 
 const OTP_ACTIVATION_JWT_AUDIENCE = 'emailactivation';
-const PASSWORD_RESET_TOKEN_CACHE_PREFIX = 'ap:identity:reset-tokens:'; // same as v3 java
-const PASSWORD_RESET_ATTEMPTS_CACHE_PREFIX =
-  'ap:identity:reset-token-attempts:';
-// 32 alphanumeric characters is about 190 bits, so guessing is not practical.
-// The legacy Java value of 6 characters could be brute-forced.
-export const PASSWORD_RESET_TOKEN_LENGTH = 32;
-// Wrong guesses allowed before the issued token is thrown away.
-export const PASSWORD_RESET_MAX_ATTEMPTS = 5;
-// One message for every reset failure, so callers cannot tell an unknown
-// user, an expired token and a wrong token apart.
-export const PASSWORD_RESET_INVALID_TOKEN_MESSAGE =
-  'The password reset token is invalid or has expired.';
-
-/**
- * Hashes a password reset token so the cache never holds the usable value.
- * @param token reset token as emailed to the member
- * @returns hex SHA-256 digest of the token
- */
-function hashResetToken(token: string): string {
-  return createHash('sha256').update(token, 'utf8').digest('hex');
-}
-
-/**
- * Compares two hex digests in constant time.
- * @param a first digest
- * @param b second digest
- * @returns true when both digests are equal
- */
-function digestsMatch(a: string, b: string): boolean {
-  const left = Buffer.from(a, 'hex');
-  const right = Buffer.from(b, 'hex');
-  return left.length === right.length && timingSafeEqual(left, right);
-}
 
 @Injectable()
 export class AuthFlowService {
   private readonly logger = new Logger(AuthFlowService.name);
   private readonly jwtSecret: string;
-  private readonly resetTokenExpirySeconds: number;
   private readonly activationResendExpirySeconds: number;
   private readonly legacyBlowfishKey: string; // For legacy password decryption
-  private readonly authDomain: string;
 
   constructor(
     @Inject(PRISMA_CLIENT)
@@ -103,11 +56,8 @@ export class AuthFlowService {
     private readonly roleService: RoleService,
     private readonly validationService: ValidationService,
     private readonly memberPrisma: MemberPrismaService,
-    private readonly accountRateLimit: AccountRateLimitService,
   ) {
-    this.authDomain = this.configService.get<string>('AUTH_DOMAIN');
     this.jwtSecret = this.configService.get<string>('JWT_SECRET')!;
-    this.resetTokenExpirySeconds = 30 * 60; // Example: 30 mins
     this.activationResendExpirySeconds = 1 * 60 * 60; // Example: 1 hour
     this.legacyBlowfishKey = this.configService.get<string>(
       'LEGACY_BLOWFISH_KEY',
@@ -366,217 +316,6 @@ export class AuthFlowService {
         nextResendAt: nextActivationSend(sends, failures, now).toISOString(),
       };
     });
-  }
-
-  async initiatePasswordReset(
-    emailOrHandle: string,
-    resetPasswordUrlPrefix?: string,
-    source?: string,
-  ): Promise<any> {
-    if (typeof emailOrHandle !== 'string' || emailOrHandle.length === 0) {
-      throw new BadRequestException('Email or handle is required.');
-    }
-    this.logger.log(`Initiating password reset for: ${emailOrHandle}`);
-
-    let user: Awaited<
-      ReturnType<typeof this.userService.findUserByEmailOrHandle>
-    >;
-    try {
-      user = await this.userService.findUserByEmailOrHandle(emailOrHandle);
-    } catch (error) {
-      // Catch NotFoundException from userService and treat as success to avoid leaking user existence
-      if (error instanceof NotFoundException) {
-        this.logger.log(
-          `User not found for ${emailOrHandle}, but returning success for initiatePasswordReset.`,
-        );
-        return; // Do not proceed, but don't inform client
-      }
-      throw error; // Re-throw other errors
-    }
-
-    if (!user) {
-      // Should be caught by the above, but as a safeguard
-      this.logger.log(
-        `User not found for ${emailOrHandle}, returning success for initiatePasswordReset.`,
-      );
-      return;
-    }
-
-    // Check if user has SSO profiles (Java logic: userDao.getSSOProfiles)
-    // Assuming user model from userService.findUserByEmailOrHandle includes sso_logins
-    if (user.user_sso_login && user.user_sso_login.length > 0) {
-      this.logger.warn(
-        `User ${user.user_id.toNumber()} is an SSO user. Password reset via this flow is not allowed.`,
-      );
-      throw new ForbiddenException(
-        'Password reset is not allowed for SSO-linked accounts.',
-      );
-    }
-
-    const resetTokenCacheKey = `${PASSWORD_RESET_TOKEN_CACHE_PREFIX}:${user.user_id.toNumber()}`;
-    const existingCachedToken =
-      await this.cacheManager.get<string>(resetTokenCacheKey);
-    // Entries written before tokens were hashed are replaced, so a pending
-    // legacy token cannot block a new request.
-    if (existingCachedToken && /^[0-9a-f]{64}$/.test(existingCachedToken)) {
-      // Java threw a 409 here, which told anonymous callers that the account
-      // exists and has a live reset. Return quietly instead; the email that
-      // was already sent is still valid.
-      this.logger.warn(
-        `Password reset token already issued for user ${user.user_id.toNumber()}; not issuing another.`,
-      );
-      return;
-    }
-
-    const issueLimit = await this.accountRateLimit.consume(
-      ACCOUNT_LIMITS.resetTokenIssue,
-      user.user_id.toNumber(),
-    );
-    if (!issueLimit.allowed) {
-      // Same quiet response as every other case, so the limit does not
-      // reveal that the account exists.
-      this.logger.warn(
-        `Password reset limit reached for user ${user.user_id.toNumber()}; no email sent.`,
-      );
-      return;
-    }
-
-    const resetToken = CommonUtils.generateAlphaNumericString(
-      PASSWORD_RESET_TOKEN_LENGTH,
-    );
-    const expirySeconds = this.resetTokenExpirySeconds;
-    await this.cacheManager.set(
-      resetTokenCacheKey,
-      hashResetToken(resetToken),
-      expirySeconds * 1000,
-    );
-    await this.cacheManager.del(
-      `${PASSWORD_RESET_ATTEMPTS_CACHE_PREFIX}:${user.user_id.toNumber()}`,
-    );
-    this.logger.log(
-      `Password reset token generated and cached for user ${user.user_id.toNumber()}`,
-    );
-
-    const finalResetUrlPrefix = this.getResetPasswordUrlPrefix(
-      resetPasswordUrlPrefix,
-      source,
-    );
-
-    // Ensure user has a primary email to send the reset link to
-    const primaryEmailAddress = user.primaryEmail?.address;
-    if (!primaryEmailAddress) {
-      this.logger.error(
-        `Password reset initiated for user ${user.user_id.toNumber()} (${user.handle}), but no primary email address is associated. Cannot send email.`,
-      );
-      // Do not throw an error to prevent user enumeration, but log that email cannot be sent.
-      return;
-    }
-
-    const expiryDateFormat = "HH:mm:ss z 'on' yyyy-MM-dd";
-    const expiryDateStr = format(
-      addSeconds(new Date(), this.resetTokenExpirySeconds * 1000),
-      expiryDateFormat,
-      {
-        timeZone: 'America/New_York',
-      },
-    );
-
-    // Construct the attributes for the 'userpasswordreset' notificationType
-    // This matches the fields of the legacy Java MailRepresentation, excluding its own notificationType field.
-    const eventAttributes = {
-      recipients: [
-        {
-          // Per Java MailRepresentation, recipients can have id and email
-          id: user.user_id.toString(),
-          email: primaryEmailAddress,
-        },
-      ],
-      data: {
-        // Nested data payload as per legacy MailRepresentation
-        user: user,
-        token: resetToken,
-        expiry: expiryDateStr,
-        resetPassworUrlPrefix: finalResetUrlPrefix,
-        subject: 'Your Topcoder Password Reset Request', // Retaining from previous logic
-        from:
-          this.configService.get<string>('EVENT_DEFAULT_SENDER_EMAIL') ||
-          'noreply@topcoder-dev.com', // Retaining from previous logic
-        // Any other fields that were part of MailRepresentation.data
-      },
-      version: 'v6', // Retaining from previous logic, was part of MailRepresentation
-      // Optional fields from MailRepresentation, if applicable
-      cc: [],
-      bcc: [],
-    };
-
-    this.logger.log(
-      `[AuthFlowService] Preparing to send 'userpasswordreset' notification for user ${user.user_id.toNumber()}`,
-    );
-
-    try {
-      // 'userpasswordreset' is the notificationType for the event envelope's payload
-      // eventAttributes are the rest of the fields for that payload
-      // Use postEnvelopedNotification for this standard enveloped notification
-      await this.eventService.postEnvelopedNotification(
-        'userpasswordreset',
-        eventAttributes,
-      );
-      this.logger.log(
-        `Password reset notification ('userpasswordreset') published for user ${user.user_id.toNumber()}`,
-      );
-    } catch (eventError) {
-      this.logger.error(
-        `Failed to publish password reset event (to event.notification.send) for user ${user.user_id.toNumber()}: ${eventError.message}`,
-        eventError.stack,
-      );
-      // Depending on business requirements, you might want to re-throw or handle this error differently.
-      // For example, if email is critical, this could be a hard failure.
-    }
-
-    return user;
-  }
-
-  /**
-   * Sanitized reset password URL prefix
-   * @param resetPasswordUrlPrefix Provided URL prefix
-   * @param source Source of request
-   * @returns actual URL that can be used
-   */
-  private getResetPasswordUrlPrefix(
-    resetPasswordUrlPrefix: string,
-    source: string,
-  ): string {
-    if (
-      typeof resetPasswordUrlPrefix === 'string' &&
-      CommonUtils.validateString(resetPasswordUrlPrefix)
-    ) {
-      try {
-        const parsedUrl = new URL(resetPasswordUrlPrefix);
-        const hostname = parsedUrl.hostname.toLowerCase();
-        const approvedHost = ['topcoder.com', 'topcoder-dev.com'].some(
-          (domain) => hostname === domain || hostname.endsWith(`.${domain}`),
-        );
-        if (
-          parsedUrl.protocol === 'https:' &&
-          approvedHost &&
-          !parsedUrl.username &&
-          !parsedUrl.password
-        ) {
-          return resetPasswordUrlPrefix;
-        }
-      } catch {
-        // Invalid or unapproved values use the configured safe default below.
-      }
-    }
-
-    const domain = CommonUtils.validateString(this.authDomain)
-      ? this.authDomain
-      : 'topcoder.com';
-    return typeof source === 'string' &&
-      CommonUtils.validateString(source) &&
-      source.toLocaleLowerCase() === 'connect'
-      ? `https://connect.${domain}/reset-password`
-      : `https://www.${domain}/reset-password`;
   }
 
   private async findUserIdByLoginEmail(
@@ -1333,109 +1072,5 @@ export class AuthFlowService {
         "Error updating 'user otp email' fail count",
       );
     }
-  }
-
-  /**
-   * Resets password for user, given the reset token and new password.
-   * @param passUserDto The reset password DTO
-   * @returns user when password reset is successful
-   * @throws BadRequestException when validation fails
-   * @throws NotFoundException when user not found
-   * @throws InternalServerErrorException when other errors occur
-   */
-  async resetPassword(passUserDto: ResetPasswordBodyDto): Promise<UserModel> {
-    const userParams = passUserDto.param;
-    const { handle, email, credential } = userParams;
-    // validate password
-    this.validationService.validatePassword(credential?.password);
-    // validate token
-    if (!credential || !credential.resetToken) {
-      throw new BadRequestException('Token is required.');
-    }
-    // find user
-    let user: UserModel | null = null;
-    // first by handle
-    if (CommonUtils.validateString(handle)) {
-      user = await this.userService.findUserByEmailOrHandle(handle);
-    }
-    // then by email
-    if (!user && CommonUtils.validateString(email)) {
-      user = await this.userService.findUserByEmailOrHandle(email);
-    }
-    if (!user) {
-      throw new BadRequestException(PASSWORD_RESET_INVALID_TOKEN_MESSAGE);
-    }
-
-    const userIdNum = user.user_id.toNumber();
-    const resetTokenCacheKey = `${PASSWORD_RESET_TOKEN_CACHE_PREFIX}:${userIdNum}`;
-    const attemptsCacheKey = `${PASSWORD_RESET_ATTEMPTS_CACHE_PREFIX}:${userIdNum}`;
-    const storedTokenHash =
-      await this.cacheManager.get<string>(resetTokenCacheKey);
-    if (!storedTokenHash) {
-      throw new BadRequestException(PASSWORD_RESET_INVALID_TOKEN_MESSAGE);
-    }
-    // Wrong guesses are also capped per account across tokens, so asking for
-    // a new token does not reset the budget.
-    const failureBudget = await this.accountRateLimit.peek(
-      ACCOUNT_LIMITS.resetTokenFailure,
-      userIdNum,
-    );
-    if (!failureBudget.allowed) {
-      await this.cacheManager.del(resetTokenCacheKey);
-      await this.cacheManager.del(attemptsCacheKey);
-      throw new BadRequestException(PASSWORD_RESET_INVALID_TOKEN_MESSAGE);
-    }
-    if (
-      !digestsMatch(
-        storedTokenHash,
-        hashResetToken(String(credential.resetToken)),
-      )
-    ) {
-      const attempts =
-        ((await this.cacheManager.get<number>(attemptsCacheKey)) ?? 0) + 1;
-      const accountFailures = await this.accountRateLimit.consume(
-        ACCOUNT_LIMITS.resetTokenFailure,
-        userIdNum,
-      );
-      if (attempts >= PASSWORD_RESET_MAX_ATTEMPTS || !accountFailures.allowed) {
-        this.logger.warn(
-          `Password reset token for user ${userIdNum} invalidated after ${attempts} wrong attempts.`,
-        );
-        await this.cacheManager.del(resetTokenCacheKey);
-        await this.cacheManager.del(attemptsCacheKey);
-      } else {
-        await this.cacheManager.set(
-          attemptsCacheKey,
-          attempts,
-          this.resetTokenExpirySeconds * 1000,
-        );
-      }
-      throw new BadRequestException(PASSWORD_RESET_INVALID_TOKEN_MESSAGE);
-    }
-
-    try {
-      // now update password
-      // Encrypt the new password using the legacy Blowfish method from UserService
-      const legacyEncodedPassword = this.userService.encodePasswordLegacy(
-        credential.password,
-      );
-      // Update the password in the security_user table using the user's handle
-      await this.prismaClient.security_user.update({
-        where: { user_id: user.handle }, // Find security_user record by handle
-        data: { password: legacyEncodedPassword },
-      });
-    } catch (error) {
-      this.logger.error(
-        `Failed to update password for user ${user.handle}: ${error.message}`,
-        error.stack,
-      );
-      throw new InternalServerErrorException('Failed to update password');
-    }
-
-    // the token is single-use
-    await this.cacheManager.del(resetTokenCacheKey);
-    await this.cacheManager.del(attemptsCacheKey);
-    // return user as per java code
-    return user;
   }
 }

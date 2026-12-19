@@ -24,7 +24,7 @@ export interface RateLimitResult {
 
 /** A fixed-window limit for one kind of event. */
 export interface AccountRateLimit {
-  /** short bucket name used in the Redis key, e.g. `reset-token` */
+  /** short bucket name used in the Redis key, e.g. `resend-email` */
   bucket: string;
   /** events allowed per window */
   limit: number;
@@ -34,14 +34,6 @@ export interface AccountRateLimit {
 
 /** Per-account limits. Values are deliberately low: real users hit none of them. */
 export const ACCOUNT_LIMITS = {
-  /** password reset emails per account per day */
-  resetTokenIssue: { bucket: 'reset-token', limit: 5, windowSeconds: 86400 },
-  /** wrong reset tokens per account per day, across all issued tokens */
-  resetTokenFailure: {
-    bucket: 'reset-token-fail',
-    limit: 10,
-    windowSeconds: 86400,
-  },
   /** legacy activation email resends per account per hour */
   resendActivationEmail: {
     bucket: 'resend-email',

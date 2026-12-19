@@ -32,12 +32,9 @@ import * as jwt from 'jsonwebtoken';
 import { randomUUID as uuidv4 } from 'node:crypto';
 import { ValidationService } from './validation.service';
 import { MemberPrismaService } from '../../shared/member-prisma/member-prisma.service';
-import { AccountRateLimitService } from '../../shared/rate-limit/account-rate-limit.service';
-import { fakeAccountRateLimit } from '../../shared/rate-limit/fake-account-rate-limit.testing-spec';
 
 // Constants from AuthFlowService
 const OTP_ACTIVATION_JWT_AUDIENCE = 'emailactivation';
-const PASSWORD_RESET_TOKEN_CACHE_PREFIX = 'PWD_RESET_TOKEN';
 
 // Null logger
 const nullLogger = {
@@ -216,14 +213,11 @@ describe('AuthFlowService', () => {
   let userService: jest.Mocked<UserService>;
   let eventService: jest.Mocked<EventService>;
   let roleService: jest.Mocked<RoleService>;
-  let loggerErrorSpy: jest.SpyInstance;
 
   beforeEach(async () => {
     jest.clearAllMocks();
     mockVerifyLegacyPassword.mockReturnValue('sha256HashedValue');
-    loggerErrorSpy = jest
-      .spyOn(Logger.prototype, 'error')
-      .mockImplementation(() => {});
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
 
     const module: TestingModule = await Test.createTestingModule({
@@ -237,7 +231,6 @@ describe('AuthFlowService', () => {
         { provide: RoleService, useValue: mockRoleService },
         { provide: ValidationService, useValue: mockValidationService },
         { provide: MemberPrismaService, useValue: mockMemberPrisma },
-        { provide: AccountRateLimitService, useValue: fakeAccountRateLimit() },
       ],
     })
       .setLogger(nullLogger)
@@ -275,7 +268,6 @@ describe('AuthFlowService', () => {
             roleService,
             mockValidationService as any,
             mockMemberPrisma as any,
-            fakeAccountRateLimit() as any,
           ),
       ).toThrow('JWT_SECRET environment variable not set');
     });
@@ -295,7 +287,6 @@ describe('AuthFlowService', () => {
             roleService,
             mockValidationService as any,
             mockMemberPrisma as any,
-            fakeAccountRateLimit() as any,
           ),
       );
     });
@@ -423,112 +414,6 @@ describe('AuthFlowService', () => {
         expire_at: new Date(0),
       });
       await expect(activate()).rejects.toThrow('Activation code expired');
-    });
-  });
-
-  describe('initiatePasswordReset', () => {
-    const emailOrHandle = 'user@example.com';
-    const mockUser = {
-      ...createMockUserModel({
-        user_id: new Decimal(1),
-        handle: 'resetUser',
-        status: 'A',
-      }),
-      primaryEmail: { address: 'user@example.com' }, // Added for findUserByEmailOrHandle mock
-      user_sso_login: [], // No SSO logins
-    };
-
-    beforeEach(() => {
-      userService.findUserByEmailOrHandle.mockResolvedValue(mockUser as any);
-      cacheManager.get.mockResolvedValue(null); // No existing token
-      cacheManager.set.mockResolvedValue(undefined);
-      eventService.postEnvelopedNotification.mockResolvedValue(undefined);
-    });
-
-    it('should initiate password reset and send notification', async () => {
-      await service.initiatePasswordReset(emailOrHandle);
-      expect(mockUserService.findUserByEmailOrHandle).toHaveBeenCalledWith(
-        emailOrHandle,
-      );
-      expect(cacheManager.get).toHaveBeenCalledWith(
-        `${PASSWORD_RESET_TOKEN_CACHE_PREFIX}:${mockUser.user_id.toNumber()}`,
-      );
-      expect(cacheManager.set).toHaveBeenCalledWith(
-        `${PASSWORD_RESET_TOKEN_CACHE_PREFIX}:${mockUser.user_id.toNumber()}`,
-        expect.any(String),
-        expect.any(Number),
-      );
-      expect(mockEventService.postEnvelopedNotification).toHaveBeenCalledWith(
-        'userpasswordreset',
-        expect.objectContaining({
-          recipients: [
-            {
-              id: mockUser.user_id.toString(),
-              email: mockUser.primaryEmail.address,
-            },
-          ],
-          data: expect.objectContaining({
-            handle: mockUser.handle,
-            resetToken: expect.any(String),
-          }),
-        }),
-      );
-    });
-    it('should replace an array or unapproved reset URL with the safe default', async () => {
-      await service.initiatePasswordReset(
-        emailOrHandle,
-        ['https://topcoder.com.attacker.example/reset'] as any,
-        ['connect'] as any,
-      );
-
-      expect(mockEventService.postEnvelopedNotification).toHaveBeenCalledWith(
-        'userpasswordreset',
-        expect.objectContaining({
-          data: expect.objectContaining({
-            resetPassworUrlPrefix: 'https://www.topcoder.com/reset-password',
-          }),
-        }),
-      );
-    });
-    it('should throw BadRequestException if emailOrHandle is missing', async () => {
-      await expect(service.initiatePasswordReset('')).rejects.toThrow(
-        BadRequestException,
-      );
-    });
-    it('should return successfully (no error) if user not found, to prevent enumeration', async () => {
-      userService.findUserByEmailOrHandle.mockResolvedValue(null as any);
-      await expect(
-        service.initiatePasswordReset('nonexistent@example.com'),
-      ).resolves.toBeUndefined();
-      expect(cacheManager.set).not.toHaveBeenCalled();
-    });
-    it('should throw ForbiddenException if user is SSO linked', async () => {
-      userService.findUserByEmailOrHandle.mockResolvedValue({
-        ...mockUser,
-        user_sso_login: [{}],
-      } as any); // Has SSO
-      await expect(
-        service.initiatePasswordReset(emailOrHandle),
-      ).rejects.toThrow(ForbiddenException);
-    });
-    it('should return quietly without a new email if a hashed reset token is already cached', async () => {
-      cacheManager.get.mockResolvedValue('a'.repeat(64));
-      await expect(
-        service.initiatePasswordReset(emailOrHandle),
-      ).resolves.toBeUndefined();
-      expect(cacheManager.set).not.toHaveBeenCalled();
-      expect(mockEventService.postEnvelopedNotification).not.toHaveBeenCalled();
-    });
-    it('should not send email if user has no primary email address, but not throw error', async () => {
-      userService.findUserByEmailOrHandle.mockResolvedValue({
-        ...mockUser,
-        primaryEmail: undefined,
-      } as any);
-      await service.initiatePasswordReset(emailOrHandle);
-      expect(mockEventService.postEnvelopedNotification).not.toHaveBeenCalled();
-      expect(loggerErrorSpy).toHaveBeenCalledWith(
-        expect.stringContaining('no primary email address is associated'),
-      );
     });
   });
 
