@@ -13,6 +13,8 @@ import { IdentityProviderModule } from './api/identity-provider/identity-provide
 import { AuthMiddleware } from './auth/auth.middleware';
 import { UserRolesModule } from './api/user-role/user-roles.module';
 import { TopgearUserRolesModule } from './api/topgear-user-role/topgear-user-roles.module';
+import { RateLimitModule } from './shared/rate-limit/rate-limit.module';
+import { HealthModule } from './api/health/health.module';
 
 @Module({
   imports: [
@@ -27,6 +29,8 @@ import { TopgearUserRolesModule } from './api/topgear-user-role/topgear-user-rol
       inject: [ConfigService],
     }),
     EventModule,
+    RateLimitModule,
+    HealthModule,
     AuthModule,
     // CoreModule,
     // SharedModule,

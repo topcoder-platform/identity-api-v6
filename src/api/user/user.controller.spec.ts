@@ -57,11 +57,9 @@ const mockUserProfileService = {
 };
 
 const mockAuthFlowService = {
-  initiatePasswordReset: jest.fn(),
   authenticateForAuth0: jest.fn(),
   getUserProfileForAuth0: jest.fn(),
   changePasswordFromAuth0: jest.fn(),
-  resetPassword: jest.fn(),
   activateUser: jest.fn(),
   requestResendActivation: jest.fn(),
 };
@@ -70,9 +68,6 @@ const mockTwoFactorAuthService = {
   getUser2faStatus: jest.fn(),
   updateUser2faStatus: jest.fn(),
   isValidDiceApiKey: jest.fn(),
-  sendOtpFor2fa: jest.fn(),
-  resendOtpEmailFor2fa: jest.fn(),
-  checkOtpAndCompleteLogin: jest.fn(),
 };
 
 const mockEmailChangeService = {
@@ -299,27 +294,13 @@ describe('UserController', () => {
   });
 
   // --- Public Endpoints ---
-  describe('getResetToken', () => {
-    it('should initiate password reset with email', async () => {
-      mockAuthFlowService.initiatePasswordReset.mockResolvedValue(undefined);
-      const result = await controller.getResetToken(
-        'test@example.com',
-        undefined,
-        'http://localhost/reset',
-      );
-      expect(mockAuthFlowService.initiatePasswordReset).toHaveBeenCalledWith(
-        'test@example.com',
-        'http://localhost/reset',
-      );
-      expect(result).toEqual({
-        message: 'If an account matches, a password reset email has been sent.',
-      });
+  describe('retired password reset endpoints (resets are handled by Auth0)', () => {
+    it('getResetToken returns 410 Gone', () => {
+      expect(() => controller.getResetToken()).toThrow(GoneException);
     });
 
-    it('should throw BadRequestException if no email or handle provided', async () => {
-      await expect(
-        controller.getResetToken(undefined, undefined),
-      ).rejects.toThrow(BadRequestException);
+    it('resetPassword returns 410 Gone', () => {
+      expect(() => controller.resetPassword()).toThrow(GoneException);
     });
   });
 
@@ -1199,9 +1180,24 @@ describe('UserController', () => {
       diceEnabled: false,
     };
 
-    it('should allow user to update their own 2FA status', async () => {
+    it('should not let a member update their own 2FA status', async () => {
       const mockReq = createMockRequest(mockRegularUser, {
         authorization: 'Bearer user-token',
+      });
+      await expect(
+        controller.updateUser2faStatus(
+          mockRegularUser.userId,
+          updateDto,
+          mockReq,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+      expect(
+        mockTwoFactorAuthService.updateUser2faStatus,
+      ).not.toHaveBeenCalled();
+    });
+    it('should allow an admin to update 2FA status', async () => {
+      const mockReq = createMockRequest(mockAdminUser, {
+        authorization: 'Bearer admin-token',
       });
       mockTwoFactorAuthService.updateUser2faStatus.mockResolvedValue(
         mockUpdatedStatus,
@@ -1214,13 +1210,13 @@ describe('UserController', () => {
       expect(mockTwoFactorAuthService.updateUser2faStatus).toHaveBeenCalledWith(
         mockRegularUser.userId,
         updateDto.param,
-        mockRegularUser,
+        mockAdminUser,
       );
       expect(result).toEqual(mockUpdatedStatus);
     });
     it('should throw BadRequestException if param is missing', async () => {
-      const mockReq = createMockRequest(mockRegularUser, {
-        authorization: 'Bearer user-token',
+      const mockReq = createMockRequest(mockAdminUser, {
+        authorization: 'Bearer admin-token',
       });
       await expect(
         controller.updateUser2faStatus(
@@ -1232,76 +1228,18 @@ describe('UserController', () => {
     });
   });
 
-  describe('sendOtp (2FA)', () => {
-    const sendOtpDto: DTOs.SendOtpBodyDto = { param: { userId: 123 } };
-    const mockOtpResponse: DTOs.UserOtpResponseDto = {
-      resendToken: 'resendXYZ',
-    }; // Corrected: removed message
-    it('should send 2FA OTP', async () => {
-      mockTwoFactorAuthService.sendOtpFor2fa.mockResolvedValue(mockOtpResponse);
-      const result = await controller.sendOtp(sendOtpDto);
-      expect(mockTwoFactorAuthService.sendOtpFor2fa).toHaveBeenCalledWith(
-        sendOtpDto.param.userId.toString(),
-      );
-      expect(result).toEqual(mockOtpResponse);
+  describe('retired 2FA login endpoints (2FA is handled by Auth0)', () => {
+    it('sendOtp returns 410 Gone', () => {
+      expect(() => controller.sendOtp()).toThrow(GoneException);
     });
-    it('should throw BadRequestException if param.userId is missing', async () => {
-      await expect(controller.sendOtp({ param: {} } as any)).rejects.toThrow(
-        BadRequestException,
-      );
+    it('resendOtpEmail returns 410 Gone', () => {
+      expect(() => controller.resendOtpEmail()).toThrow(GoneException);
+    });
+    it('checkOtp returns 410 Gone', () => {
+      expect(() => controller.checkOtp()).toThrow(GoneException);
     });
   });
 
-  describe('resendOtpEmail (2FA)', () => {
-    const resendDto: DTOs.ResendOtpEmailBodyDto = {
-      param: { resendToken: 'tokenXYZ' },
-    };
-    it('should resend 2FA OTP email', async () => {
-      mockTwoFactorAuthService.resendOtpEmailFor2fa.mockResolvedValue({
-        message: '2FA OTP resent',
-      });
-      const result = await controller.resendOtpEmail(resendDto);
-      expect(
-        mockTwoFactorAuthService.resendOtpEmailFor2fa,
-      ).toHaveBeenCalledWith(resendDto.param.resendToken);
-      expect(result.message).toContain('2FA OTP resent');
-    });
-    it('should throw BadRequestException if param.resendToken is missing', async () => {
-      await expect(
-        controller.resendOtpEmail({ param: {} } as any),
-      ).rejects.toThrow(BadRequestException);
-    });
-  });
-
-  describe('checkOtp (2FA)', () => {
-    const checkOtpDto: DTOs.CheckOtpBodyDto = {
-      param: { userId: 123, otp: '654321' },
-    };
-    const mockLoginCompletion = { accessToken: 'jwt.token.here' };
-    it('should check 2FA OTP and complete login', async () => {
-      mockTwoFactorAuthService.checkOtpAndCompleteLogin.mockResolvedValue(
-        mockLoginCompletion,
-      );
-      const result = await controller.checkOtp(checkOtpDto);
-      expect(
-        mockTwoFactorAuthService.checkOtpAndCompleteLogin,
-      ).toHaveBeenCalledWith(
-        checkOtpDto.param.userId.toString(),
-        checkOtpDto.param.otp,
-      );
-      expect(result).toEqual(mockLoginCompletion);
-    });
-    it('should throw BadRequestException if param.userId or param.otp is missing', async () => {
-      await expect(
-        controller.checkOtp({ param: { userId: 1 } } as any),
-      ).rejects.toThrow(BadRequestException);
-      await expect(
-        controller.checkOtp({ param: { otp: '111' } } as any),
-      ).rejects.toThrow(BadRequestException);
-    });
-  });
-
-  // --- Other Endpoints ---
   describe('getAchievements', () => {
     it('should allow admin to get achievements', async () => {
       const mockReq = createMockRequest(mockAdminUser, {
