@@ -7,6 +7,7 @@ import { UserService } from '../../../src/api/user/user.service';
 import { AuthFlowService } from '../../../src/api/user/auth-flow.service';
 import { ActivationEmailWorker } from '../../../src/api/user/activation-email.worker';
 import { ACTIVATION_LIFETIME_MS } from '../../../src/api/user/activation-code';
+import { fakeAccountRateLimit } from '../../../src/shared/rate-limit/fake-account-rate-limit.testing-spec';
 
 // Run on a freshly migrated identity_test2 database. Authentication proofs and
 // Identity writes are real. Member, role and mail-bus calls are test doubles.
@@ -34,6 +35,7 @@ describe('Activation recovery', () => {
     events as any,
     config,
     { member: { create: jest.fn() } } as any,
+    fakeAccountRateLimit() as any,
   );
   // Welcome mail and membership roles are downstream of activation.
   jest.spyOn(userService, 'notifyWelcome').mockResolvedValue(undefined);

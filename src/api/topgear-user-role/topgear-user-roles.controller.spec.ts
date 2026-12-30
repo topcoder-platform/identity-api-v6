@@ -1,3 +1,4 @@
+import { ADMIN_ROLE } from '../../auth/constants';
 import { Test, TestingModule } from '@nestjs/testing';
 import { TopgearUserRolesController } from './topgear-user-roles.controller';
 import { UserRolesService } from '../user-role/user-roles.service';
@@ -44,7 +45,7 @@ describe('TopgearUserRolesController', () => {
       dto.updatedBy = 1;
 
       serviceMock.getUserRoles.mockResolvedValue([dto]);
-      const req = createRequest({ isAdmin: true });
+      const req = createRequest({ roles: [ADMIN_ROLE] });
 
       const result = await controller.listTopgearUserRoles(
         'topgear',
@@ -59,7 +60,10 @@ describe('TopgearUserRolesController', () => {
 
     it('allows call when token has read scope', async () => {
       serviceMock.getUserRoles.mockResolvedValue([]);
-      const req = createRequest({ scope: 'read:topgear-user-roles' });
+      const req = createRequest({
+        isMachine: true,
+        scope: 'read:topgear-user-roles',
+      });
 
       await controller.listTopgearUserRoles('topgear', req as any);
 
@@ -78,6 +82,21 @@ describe('TopgearUserRolesController', () => {
     });
   });
 
+  it.each(['write:topgear-user-roles', 'all:usersRole', 'all:user'])(
+    'rejects a user token with %s before accessing role assignments',
+    async (scope) => {
+      const req = createRequest({ isMachine: false, scope });
+      await expect(
+        controller.assignTopgearRole('999', { roleId: 42 }, req as any),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        controller.removeTopgearRole('999', 42, req as any),
+      ).rejects.toThrow(ForbiddenException);
+      expect(serviceMock.assignRoleToUser).not.toHaveBeenCalled();
+      expect(serviceMock.removeRoleFromUser).not.toHaveBeenCalled();
+    },
+  );
+
   describe('assignTopgearRole', () => {
     it('passes operator id and topgear requirement', async () => {
       const dto = new RoleResponseDto();
@@ -90,6 +109,7 @@ describe('TopgearUserRolesController', () => {
       serviceMock.assignRoleToUser.mockResolvedValue(dto);
 
       const req = createRequest({
+        isMachine: true,
         scope: 'write:topgear-user-roles',
         userId: 1234,
       });
@@ -112,7 +132,10 @@ describe('TopgearUserRolesController', () => {
 
   describe('removeTopgearRole', () => {
     it('requires write scope for deletion', async () => {
-      const req = createRequest({ scope: 'write:topgear-user-roles' });
+      const req = createRequest({
+        isMachine: true,
+        scope: 'write:topgear-user-roles',
+      });
 
       await controller.removeTopgearRole('topgear', 12, req as any);
 

@@ -45,6 +45,8 @@ import * as crypto from 'crypto';
 import { Cache } from 'cache-manager';
 import { MemberPrismaService } from '../../shared/member-prisma/member-prisma.service';
 import { Constants } from '../../core/constant/constants';
+import { AccountRateLimitService } from '../../shared/rate-limit/account-rate-limit.service';
+import { fakeAccountRateLimit } from '../../shared/rate-limit/fake-account-rate-limit.testing-spec';
 
 // Null logger to suppress NestJS application logs during tests
 const nullLogger = {
@@ -385,6 +387,7 @@ describe('UserService', () => {
         { provide: EventService, useValue: mockEventService },
         { provide: ConfigService, useValue: mockConfigService },
         { provide: MemberPrismaService, useValue: mockMemberPrisma },
+        { provide: AccountRateLimitService, useValue: fakeAccountRateLimit() },
       ],
     })
       .setLogger(nullLogger)
@@ -419,6 +422,7 @@ describe('UserService', () => {
         eventService,
         configService as any,
         MemberPrismaService as any,
+        fakeAccountRateLimit() as any,
       );
       expect(loggerLogSpy).toHaveBeenCalledWith('LEGACY_BLOWFISH_KEY loaded.');
       expect((newService as any).legacyBlowfishKey).toBe(
@@ -439,6 +443,7 @@ describe('UserService', () => {
         eventService,
         configService as any,
         MemberPrismaService as any,
+        fakeAccountRateLimit() as any,
       );
       expect(loggerErrorSpy).toHaveBeenCalledWith(
         expect.stringContaining(
@@ -463,6 +468,7 @@ describe('UserService', () => {
         eventService,
         configService as any,
         MemberPrismaService as any,
+        fakeAccountRateLimit() as any,
       );
       expect(loggerErrorSpy).toHaveBeenCalledWith(
         expect.stringContaining(
@@ -485,6 +491,7 @@ describe('UserService', () => {
         eventService,
         configService as any,
         MemberPrismaService as any,
+        fakeAccountRateLimit() as any,
       );
       expect((newService as any).legacyBlowfishKey).toBe('not-base64!');
     });

@@ -22,6 +22,10 @@ import { AuthenticatedUser } from '../../core/auth/jwt.strategy';
 import { MemberStatus } from '../../dto/member';
 import { CommonUtils } from '../../shared/util/common.utils';
 import { EventService } from '../../shared/event/event.service';
+import {
+  ACCOUNT_LIMITS,
+  AccountRateLimitService,
+} from '../../shared/rate-limit/account-rate-limit.service';
 import { PRISMA_CLIENT } from '../../shared/prisma/prisma.module';
 import { PrismaClient } from '@prisma/client';
 import { UserService } from './user.service';
@@ -92,6 +96,7 @@ export class EmailChangeService {
     private readonly eventService: EventService,
     private readonly userService: UserService,
     private readonly validationService: ValidationService,
+    private readonly rateLimit: AccountRateLimitService,
   ) {
     this.jwtSecret = this.configService.get<string>('JWT_SECRET') || '';
     this.otpExpirySeconds = this.getPositiveIntegerConfig(
@@ -179,6 +184,19 @@ export class EmailChangeService {
       throw new NotFoundException('Primary email not found for the user.');
     }
 
+    // The cooldown above only covers a live code. Also cap codes per hour,
+    // because a code that is used up by wrong guesses can be replaced at once.
+    const sendLimit = await this.rateLimit.consume(
+      ACCOUNT_LIMITS.emailChangeOtpSend,
+      userId,
+    );
+    if (!sendLimit.allowed) {
+      throw new HttpException(
+        `Too many codes requested. Wait ${sendLimit.retryAfterSeconds} seconds before requesting another code.`,
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
     const otp = randomInt(0, 1_000_000).toString().padStart(6, '0');
     const issuedAt = Date.now();
     const expiresAt = issuedAt + this.otpExpirySeconds * 1000;
@@ -224,7 +242,7 @@ export class EmailChangeService {
     userIdString: string,
     otp: string,
   ): Promise<{ expiresIn: number; verificationToken: string }> {
-    this.parseUserId(userIdString);
+    const userId = this.parseUserId(userIdString);
     const cacheKey = this.getOtpCacheKey(userIdString);
     const cachedOtp = await this.cacheManager.get<CachedOtp>(cacheKey);
 
@@ -240,6 +258,18 @@ export class EmailChangeService {
         'Too many incorrect attempts. Request a new code.',
       );
     }
+    // Wrong guesses are also capped per account across codes.
+    const failureBudget = await this.rateLimit.peek(
+      ACCOUNT_LIMITS.emailChangeOtpFailure,
+      userId,
+    );
+    if (!failureBudget.allowed) {
+      await this.cacheManager.del(cacheKey);
+      throw new HttpException(
+        `Too many incorrect codes. Wait ${failureBudget.retryAfterSeconds} seconds and request a new code.`,
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
 
     const expectedHash = Buffer.from(cachedOtp.hash, 'hex');
     const suppliedHash = Buffer.from(this.hashOtp(otp), 'hex');
@@ -248,6 +278,10 @@ export class EmailChangeService {
       !timingSafeEqual(expectedHash, suppliedHash)
     ) {
       const attempts = cachedOtp.attempts + 1;
+      await this.rateLimit.consume(
+        ACCOUNT_LIMITS.emailChangeOtpFailure,
+        userId,
+      );
       if (attempts >= MAX_OTP_ATTEMPTS) {
         await this.cacheManager.del(cacheKey);
         throw new BadRequestException(

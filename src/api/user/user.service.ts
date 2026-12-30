@@ -9,7 +9,13 @@ import {
   BadRequestException,
   UnauthorizedException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
 } from '@nestjs/common';
+import {
+  ACCOUNT_LIMITS,
+  AccountRateLimitService,
+} from '../../shared/rate-limit/account-rate-limit.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import {
   PrismaClient,
@@ -46,6 +52,7 @@ import { MemberPrismaService } from '../../shared/member-prisma/member-prisma.se
 import { MemberStatus } from '../../dto/member';
 import { MemberStatus as MemberDbStatus } from '../../../prisma/member/generated/member';
 import { CommonUtils } from '../../shared/util/common.utils';
+import { sanitizeForLogging } from '../../shared/util/log-sanitizer.util';
 import { getProviderDetails } from '../../core/constant/provider-type.enum';
 import {
   ACTIVATION_MODE,
@@ -107,6 +114,7 @@ export class UserService {
     private readonly eventService: EventService,
     private readonly configService: ConfigService,
     private readonly memberPrisma: MemberPrismaService,
+    private readonly rateLimit: AccountRateLimitService,
     // Inject other services
   ) {
     // Changed: Store the Base64 key directly, validate it's set
@@ -1250,7 +1258,7 @@ export class UserService {
         };
 
         this.logger.debug(
-          `[registerUser Transaction] Data for prisma.user.create: ${JSON.stringify(userData)}`,
+          `[registerUser Transaction] Data for prisma.user.create: ${JSON.stringify(sanitizeForLogging(userData))}`,
         );
 
         // ============
@@ -1552,7 +1560,7 @@ export class UserService {
         createdEventAttributes,
       );
       this.logger.log(
-        `Published 'event.user.created' notification for ${newUser.user_id.toNumber()}. Attributes: ${JSON.stringify(createdEventAttributes, null, 2)}`,
+        `Published 'event.user.created' notification for ${newUser.user_id.toNumber()}. Attributes: ${JSON.stringify(sanitizeForLogging(createdEventAttributes), null, 2)}`,
       );
     } catch (eventError) {
       this.logger.error(
@@ -1869,7 +1877,7 @@ export class UserService {
         eventPayload,
       );
       this.logger.log(
-        `Published 'event.user.updated' notification for handle change, user ${userId}. Attributes: ${JSON.stringify(eventPayload, null, 2)}`,
+        `Published 'event.user.updated' notification for handle change, user ${userId}. Attributes: ${JSON.stringify(sanitizeForLogging(eventPayload), null, 2)}`,
       );
 
       return updatedUser;
@@ -2153,7 +2161,7 @@ export class UserService {
         eventAttributes,
       );
       this.logger.log(
-        `Published '${notificationType}' notification for user ${userId}. Attributes: ${JSON.stringify(eventAttributes, null, 2)}`,
+        `Published '${notificationType}' notification for user ${userId}. Attributes: ${JSON.stringify(sanitizeForLogging(eventAttributes), null, 2)}`,
       );
 
       // If status changed from Unverified to Active, send welcome email & assign default role
@@ -2790,6 +2798,22 @@ export class UserService {
     // check if there is primary email
     if (!emailRecord) {
       throw new BadRequestException('No primary email for user');
+    }
+    // This public endpoint emails the member on every call, so cap it per
+    // account to stop it being used to flood an inbox.
+    const sendLimit = await this.rateLimit.consume(
+      ACCOUNT_LIMITS.resendActivationEmail,
+      user.user_id.toNumber(),
+    );
+    if (!sendLimit.allowed) {
+      throw new HttpException(
+        {
+          message:
+            'Too many activation emails requested. Please try again later.',
+          retryAfterSeconds: sendLimit.retryAfterSeconds,
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
     }
     // send email event
     await this.sendActivationEmailEvent(
