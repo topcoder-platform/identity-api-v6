@@ -2,11 +2,9 @@ import {
   Body,
   Controller,
   Delete,
-  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
-  Logger,
   Param,
   ParseIntPipe,
   Patch,
@@ -24,6 +22,7 @@ import {
 } from '@nestjs/swagger';
 import { AuthRequiredGuard } from '../../auth/guards/auth-required.guard';
 import { SCOPES } from '../../auth/constants';
+import { requireUserRoleAccess } from '../../auth/user-role-access';
 import { RoleResponseDto } from '../../dto/role/role.dto';
 import { ModifyUserRoleDto } from '../../dto/user-role/user-role.dto';
 import { UserRolesService } from '../user-role/user-roles.service';
@@ -34,6 +33,13 @@ interface AuthenticatedRequest extends Request {
   user?: any;
 }
 
+const TOPGEAR_ALL_SCOPES = [
+  SCOPES.ALL_TOPGEAR_USER_ROLES,
+  SCOPES.ALL_USERS_ROLE,
+  SCOPES.ALL_ROLES,
+  SCOPES.ALL_USERS,
+];
+
 const TOPGEAR_OPTIONS = { requireTopgear: true } as const;
 
 @ApiTags('topgear-user-roles')
@@ -41,8 +47,6 @@ const TOPGEAR_OPTIONS = { requireTopgear: true } as const;
 @Controller('topgear-user-roles')
 @UseGuards(AuthRequiredGuard)
 export class TopgearUserRolesController {
-  private readonly logger = new Logger(TopgearUserRolesController.name);
-
   constructor(private readonly userRolesService: UserRolesService) {}
 
   @Get(':identifier')
@@ -65,8 +69,11 @@ export class TopgearUserRolesController {
     @Param('identifier') identifier: string,
     @Req() req: AuthenticatedRequest,
   ): Promise<RoleResponseDto[]> {
-    const user = this.getAuthenticatedUser(req);
-    this.ensureAdminOrScope(user, [SCOPES.READ_TOPGEAR_USER_ROLES]);
+    const user = req.authUser ?? req.user;
+    requireUserRoleAccess(user, [
+      SCOPES.READ_TOPGEAR_USER_ROLES,
+      ...TOPGEAR_ALL_SCOPES,
+    ]);
     return this.userRolesService.getUserRoles(identifier, TOPGEAR_OPTIONS);
   }
 
@@ -97,8 +104,11 @@ export class TopgearUserRolesController {
     @Param('roleId', ParseIntPipe) roleId: number,
     @Req() req: AuthenticatedRequest,
   ): Promise<RoleResponseDto> {
-    const user = this.getAuthenticatedUser(req);
-    this.ensureAdminOrScope(user, [SCOPES.READ_TOPGEAR_USER_ROLES]);
+    const user = req.authUser ?? req.user;
+    requireUserRoleAccess(user, [
+      SCOPES.READ_TOPGEAR_USER_ROLES,
+      ...TOPGEAR_ALL_SCOPES,
+    ]);
     return this.userRolesService.getRoleForUser(
       identifier,
       roleId,
@@ -128,8 +138,11 @@ export class TopgearUserRolesController {
     @Body() body: ModifyUserRoleDto,
     @Req() req: AuthenticatedRequest,
   ): Promise<RoleResponseDto> {
-    const user = this.getAuthenticatedUser(req);
-    this.ensureAdminOrScope(user, [SCOPES.WRITE_TOPGEAR_USER_ROLES]);
+    const user = req.authUser ?? req.user;
+    requireUserRoleAccess(user, [
+      SCOPES.WRITE_TOPGEAR_USER_ROLES,
+      ...TOPGEAR_ALL_SCOPES,
+    ]);
 
     return this.userRolesService.assignRoleToUser(
       identifier,
@@ -166,66 +179,17 @@ export class TopgearUserRolesController {
     @Param('roleId', ParseIntPipe) roleId: number,
     @Req() req: AuthenticatedRequest,
   ): Promise<void> {
-    const user = this.getAuthenticatedUser(req);
-    this.ensureAdminOrScope(user, [SCOPES.WRITE_TOPGEAR_USER_ROLES]);
+    const user = req.authUser ?? req.user;
+    requireUserRoleAccess(user, [
+      SCOPES.WRITE_TOPGEAR_USER_ROLES,
+      ...TOPGEAR_ALL_SCOPES,
+    ]);
 
     await this.userRolesService.removeRoleFromUser(
       identifier,
       roleId,
       TOPGEAR_OPTIONS,
     );
-  }
-
-  private getAuthenticatedUser(req: AuthenticatedRequest): any {
-    const result: any = (req as any).authUser || (req as any).user;
-    if (result.roles?.includes(process.env.ADMIN_ROLE_NAME)) {
-      result.isAdmin = true;
-    }
-    return result;
-  }
-
-  private extractScopes(user: any): Set<string> {
-    const raw = user?.scopes ?? user?.scope;
-    if (Array.isArray(raw)) {
-      return new Set(raw as string[]);
-    }
-    if (typeof raw === 'string') {
-      return new Set(
-        raw
-          .split(/[ ,]/)
-          .map((scope) => scope.trim())
-          .filter(Boolean),
-      );
-    }
-    return new Set();
-  }
-
-  private ensureAdminOrScope(user: any, requiredScopes: string[]): void {
-    if (user?.isAdmin) {
-      return;
-    }
-
-    const scopes = this.extractScopes(user);
-    const acceptedScopes = new Set(
-      [
-        ...requiredScopes,
-        SCOPES.ALL_TOPGEAR_USER_ROLES,
-        SCOPES.ALL_USERS_ROLE,
-        SCOPES.ALL_ROLES,
-        SCOPES.ALL_USERS,
-      ].filter(Boolean),
-    );
-
-    const hasScope = Array.from(acceptedScopes).some((scope) =>
-      scopes.has(scope),
-    );
-
-    if (!hasScope) {
-      this.logger.warn('Access denied: missing admin role or required scope.');
-      throw new ForbiddenException(
-        'Admin role or Topgear user-role scope is required to manage Topgear user roles.',
-      );
-    }
   }
 
   private getOperatorId(user: any): number | undefined {
