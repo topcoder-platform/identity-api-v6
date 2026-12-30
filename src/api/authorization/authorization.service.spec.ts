@@ -542,9 +542,17 @@ describe('AuthorizationService', () => {
         'new-grant',
       );
       expect(mockRes.cookie).toHaveBeenCalledWith('tcjwt', 'new-access', {
+        httpOnly: true,
+        secure: true,
+        sameSite: 'lax',
+        path: '/',
         maxAge: 3600000,
       });
       expect(mockRes.cookie).toHaveBeenCalledWith('tcsso', 'sso-cookie', {
+        httpOnly: true,
+        secure: true,
+        sameSite: 'lax',
+        path: '/',
         maxAge: 3600000,
       });
       expect(mockAuthDataStore.put).toHaveBeenCalled();
@@ -684,7 +692,15 @@ describe('AuthorizationService', () => {
 
       expect(mockAuthDataStore.delete).not.toHaveBeenCalled();
       expect(mockAuth0Service.revokeRefreshToken).not.toHaveBeenCalled();
-      expect(mockRes.cookie).toHaveBeenCalled();
+      for (const name of ['tcjwt', 'tcsso']) {
+        expect(mockRes.cookie).toHaveBeenCalledWith(name, '', {
+          httpOnly: true,
+          secure: true,
+          sameSite: 'lax',
+          path: '/',
+          expires: new Date(0),
+        });
+      }
     });
 
     it('should delete authorization and cookies', async () => {
@@ -891,9 +907,17 @@ describe('AuthorizationService', () => {
         }),
       );
       expect(mockRes.cookie).toHaveBeenCalledWith('tcjwt', 'id-token', {
+        httpOnly: true,
+        secure: true,
+        sameSite: 'lax',
+        path: '/',
         maxAge: 3600000,
       });
       expect(mockRes.cookie).toHaveBeenCalledWith('tcsso', 'sso-cookie', {
+        httpOnly: true,
+        secure: true,
+        sameSite: 'lax',
+        path: '/',
         maxAge: 3600000,
       });
     });

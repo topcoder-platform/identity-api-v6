@@ -54,7 +54,7 @@ ADD --checksum=sha256:b1711d12bae51838581281e23b6cb97b1074016873b4dafc80ed140024
 
 USER app
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
-    CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/v6/users/validateHandle?handle=Ghostar12345', {redirect:'manual', signal:AbortSignal.timeout(4000)}).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+    CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/v6/health', {redirect:'manual', signal:AbortSignal.timeout(4000)}).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 CMD ["./appStartUp.sh"]
 
 FROM runtime AS development

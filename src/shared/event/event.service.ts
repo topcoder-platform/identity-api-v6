@@ -76,9 +76,9 @@ export class EventService {
       this.logger.log(
         `Attempting to post ENVELOPED notification (type: ${notificationType}) to bus topic: ${this.busEnvelopedNotificationTopic}`,
       );
-      this.logger.log(
-        `[DEBUG] Full enveloped message being sent to bus client: ${JSON.stringify(message, null, 2)}`,
-      );
+      // Never log the message body. Payloads carry secrets such as password
+      // reset tokens and full user rows (activation codes), and CloudWatch
+      // readers must not be able to use them.
 
       await this.busClient.postEvent(message);
       this.logger.log(

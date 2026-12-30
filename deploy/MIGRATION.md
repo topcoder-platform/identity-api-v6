@@ -4,7 +4,11 @@ This change replaces the Auth0 credential broker and SSM-to-shell deployment pat
 
 ## Production target
 
-The read-only inventory on 2026-11-03 verified account `409275337247`, cluster `identity-service-serverless`, service `identity-api-v6`, family `identity-api-v6`, and container `identity-api-v6`. `prod.json` preserves the observed task/execution roles and names the proposed service-specific deployment role. [prod-baseline.json](https://github.com/topcoder-platform/v6-services-iac/blob/main/services/identity-api-v6/deploy/prod-baseline.json) records references only; it contains no parameter values. Do not recreate the service or replace its complete task definition from this baseline.
+Production uses the `Member` cluster and the `identity-api-v6` service. The task role `identity-api-v6-prod-signing-task` allows Identity to use the production KMS signing key. The execution role continues to read runtime parameters.
+
+The pinned deployer checks the live task role against `prod.json`. During the coordinated rollout, first deploy a task revision derived from the current production revision with only the task role changed. Confirm service stability and the public key at `/v6/authorizations/.well-known/jwks.json` before approving the normal production release. Keep `IDENTITY_ISSUANCE_ENABLED=false`. Leave the signing algorithm unchanged during the role transition.
+
+After verifying consumer readiness, switch `ACCESS_TOKEN_SIGNING_ALGORITHM` to `RS256` and replace the Identity tasks in a separate step. For rollback, restore the prior signing setting before reverting the role and manifest. Retain the public key for the lifetime of outstanding tokens.
 
 ## Installed infrastructure and production cutover
 

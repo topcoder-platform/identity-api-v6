@@ -45,6 +45,20 @@ const AUTH0_STATE_CACHE_PREFIX_KEY: string = 'AUTH0_STATES_CACHE_PREFIX_KEY';
 
 const MAX_COOKIE_EXPIRY_SECONDS = 90 * 24 * 3600; // 90d
 
+/**
+ * Attributes shared by every tcjwt/tcsso cookie this service writes or clears.
+ * identity-api never reads these cookies back, and they are host-only on the API
+ * domain, so browser scripts never need them: HttpOnly keeps tokens away from XSS,
+ * Secure keeps them off plain HTTP, and SameSite=Lax withholds them from
+ * cross-site subrequests (VAPT 7.15).
+ */
+const TC_COOKIE_ATTRIBUTES = {
+  httpOnly: true,
+  secure: true,
+  sameSite: 'lax' as const,
+  path: '/',
+};
+
 const AUTH_REFRESH_LOG_DATE_FORMAT = 'yyyy-MM-dd_HH:mm:ss';
 
 const AUTH_REFRESH_LOG_KEY_PREFIX = 'identity:';
@@ -524,12 +538,14 @@ export class AuthorizationService {
   }
 
   /**
-   * Clear response cookie
+   * Expire the tcjwt/tcsso cookies with the same attributes used to set them, so
+   * the browser replaces the stored cookies instead of keeping a "null" value.
    * @param res response
    */
   private deleteTCCookies(res: Response) {
-    res.cookie(Constants.tcJwtCookieName, null);
-    res.cookie(Constants.tcSsoCookieName, null);
+    const expired = { ...TC_COOKIE_ATTRIBUTES, expires: new Date(0) };
+    res.cookie(Constants.tcJwtCookieName, '', expired);
+    res.cookie(Constants.tcSsoCookieName, '', expired);
   }
 
   /**
@@ -596,6 +612,7 @@ export class AuthorizationService {
     if (!Number.isFinite(exp) || exp * 1000 <= Date.now())
       throw new UnauthorizedException('Missing or expired cookie token');
     return {
+      ...TC_COOKIE_ATTRIBUTES,
       maxAge: Math.max(0, Math.min(seconds * 1000, exp * 1000 - Date.now())),
     };
   }

@@ -7,6 +7,8 @@ import {
 } from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
+import { sanitizeUrlForLogging } from '../util/log-sanitizer.util';
+import { isHealthCheckUrl } from '../middleware/request-logger.middleware';
 
 @Injectable()
 export class LoggingInterceptor implements NestInterceptor {
@@ -14,8 +16,11 @@ export class LoggingInterceptor implements NestInterceptor {
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
     const request = context.switchToHttp().getRequest();
+    if (isHealthCheckUrl(request.originalUrl)) {
+      return next.handle();
+    }
     const method = request.method;
-    const url = request.originalUrl;
+    const url = sanitizeUrlForLogging(request.originalUrl);
     const correlationId = Date.now() + Math.random(); // Simple correlation ID
 
     this.logger.log(

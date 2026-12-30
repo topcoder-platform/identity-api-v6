@@ -1,0 +1,26 @@
+# Trivy reports every third-party license found in the legacy migration
+# tool's npm lockfile as a code-scanning finding. These permissive licenses
+# were reviewed and are accepted; each exception is limited to
+# legacy_migrate/package-lock.json so a license introduced in any other
+# manifest (including the service's pnpm-lock.yaml) is still reported.
+licenses:
+  - id: MIT
+    paths:
+      - "legacy_migrate/package-lock.json"
+    statement: "Permissive license approved for runtime and development dependencies."
+  - id: Apache-2.0
+    paths:
+      - "legacy_migrate/package-lock.json"
+    statement: "Permissive license approved for runtime and development dependencies."
+  - id: ISC
+    paths:
+      - "legacy_migrate/package-lock.json"
+    statement: "Permissive license approved for runtime and development dependencies."
+  - id: BSD-2-Clause
+    paths:
+      - "legacy_migrate/package-lock.json"
+    statement: "Permissive license approved for runtime and development dependencies."
+  - id: BSD-3-Clause
+    paths:
+      - "legacy_migrate/package-lock.json"
+    statement: "Permissive license approved for runtime and development dependencies."

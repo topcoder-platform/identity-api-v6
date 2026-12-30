@@ -8,7 +8,10 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { ValidationError } from 'class-validator';
-import { sanitizeForLogging } from '../util/log-sanitizer.util';
+import {
+  sanitizeForLogging,
+  sanitizeUrlForLogging,
+} from '../util/log-sanitizer.util';
 
 @Catch(HttpException)
 export class ValidationExceptionFilter implements ExceptionFilter {
@@ -66,7 +69,7 @@ export class ValidationExceptionFilter implements ExceptionFilter {
         errors,
       );
       this.logger.warn(
-        `400 Bad Request: ${request.method} ${request.originalUrl} - Reason: ${reason}`,
+        `400 Bad Request: ${request.method} ${sanitizeUrlForLogging(request.originalUrl)} - Reason: ${reason}`,
       );
 
       if (this.isCreateUserRequest(request.method, request.originalUrl)) {
