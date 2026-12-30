@@ -4,7 +4,7 @@
   "accountId": "409275337247",
   "region": "us-east-1",
   "deployRoleArn": "arn:aws:iam::409275337247:role/identity-api-v6-prod-deploy",
-  "taskRoleArn": "arn:aws:iam::409275337247:role/Identity_Social_DynamoDB",
+  "taskRoleArn": "arn:aws:iam::409275337247:role/identity-api-v6-prod-signing-task",
   "executionRoleArn": "arn:aws:iam::409275337247:role/ecsTaskExecutionRole",
   "cluster": "Member",
   "service": "identity-api-v6",
